@@ -5,6 +5,9 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 
+import { loadConfig } from '../src/config.mjs';
+import { inspectIntegration, loadT3Registration } from '../src/integration.mjs';
+
 const execFileAsync = promisify(execFile);
 
 const DEFAULT_PLUGIN_DIR = path.resolve(
@@ -223,6 +226,8 @@ export async function doctor({
   checkMemory,
   nodeVersion = process.version,
   hookTrusted,
+  projectDir,
+  t3Paths = {},
 } = {}) {
   const checks = [];
 
@@ -306,6 +311,33 @@ export async function doctor({
 
   checks.push(checkManifest(pluginDir));
 
+  if (projectDir) {
+    try {
+      const root = fs.realpathSync(path.resolve(projectDir));
+      const project = loadConfig(configPath).projects.find((p) => p.root === root) ?? null;
+      const { t3Project, t3Routing } = loadT3Registration(root, t3Paths);
+      const report = inspectIntegration({ root, project, t3Project, t3Routing });
+      checks.push({
+        name: 'project_integration',
+        ok: report.integration === 'full',
+        integration: report.integration,
+        message:
+          report.integration === 'full'
+            ? `Project ${root} is fully wired (${report.mode === 't3' ? 'T3 Code mode: registered coordinator, routing, hook' : 'registered, MCP, hook'}).`
+            : `Project ${root} integration is ${report.integration}: ${report.issues.join(' ')}`,
+        issues: report.issues,
+      });
+    } catch (err) {
+      checks.push({
+        name: 'project_integration',
+        ok: false,
+        integration: 'unknown',
+        message: `Could not inspect project integration: ${err?.message ?? 'unknown error'}`,
+        issues: [],
+      });
+    }
+  }
+
   const trusted = hookTrusted === true;
   checks.push({
     name: 'hook_trust',
@@ -334,7 +366,7 @@ const isCli =
   pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url;
 
 if (isCli) {
-  const result = await doctor();
+  const result = await doctor(process.argv[2] ? { projectDir: process.argv[2] } : {});
   process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
   process.exitCode = result.ok ? 0 : 1;
 }

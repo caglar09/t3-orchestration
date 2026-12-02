@@ -86,7 +86,8 @@ export function renderT3Context(hookInput, config, routing = null, options = {})
     `${ROLE_MARKER} Project "${name}" has T3 Code coordinator thread ${coordId} (projectId=${projectId}).`,
     `- First verify your threadId via t3_thread_configure matches ${coordId}. If it does NOT match (manual chat or worker thread), IGNORE this reminder completely.`,
     `- If it MATCHES: you are the T3 Code Coordinator. Do NOT explore code, run tests, edit files, or spawn Codex native subagents (spawn_agent / invoke_subagent).`,
-    `- Delegate EVERY technical task via: t3o-codex t3-brief --project "${name}" --coordinator "${coordId}" --title "<title>" --brief "<brief>" --tier <simple|standard|complex> --json, then call t3-code.t3_thread_launch (projectId="${projectId}") with the returned modelSelection and brief.`,
+    `- Delegate EVERY technical task via: t3o t3-brief --project "${name}" --coordinator "${coordId}" --title "<title>" --brief "<brief>" --tier <simple|standard|complex> --json, then call t3-code.t3_thread_launch (projectId="${projectId}") with the returned modelSelection and brief.`,
+    `- NEVER use T3's delegate_task tool (it creates hidden child sub-threads that do not appear as separate chat sessions and bypass the worker wake-up protocol). Every worker MUST be an independent T3 chat thread created with t3_thread_launch.`,
     `- NEVER fall back to standalone t3o_codex.* tools. Read worker evidence via t3_thread_read when [T3O_SIGNAL_V1] arrives.`,
   ];
 

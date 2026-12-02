@@ -119,14 +119,14 @@ Requirements: macOS (`darwin`), `codex-cli 0.172.0` / Codex Desktop `26.1120.509
    git clone https://github.com/caglar09/t3-orchestration.git ~/t3-orchestration
    npm ci --prefix ~/t3-orchestration/codex
    (cd ~/t3-orchestration/codex && npm link)
-   t3o-codex doctor
+   t3o doctor
    ```
 
 2. Inside any existing project directory, initialize or update Codex orchestration in one command:
 
    ```bash
    cd /path/to/your-project
-   t3o-codex init                 # or `t3o-codex update --allow-write` to refresh paths/options
+   t3o init                 # or `t3o update --allow-write` to refresh paths/options
    ```
 
 3. Open the project in Codex App / CLI, trust the `UserPromptSubmit` hook (`hooks/context.mjs`) in **Settings > Hooks** or `/hooks`, and verify `/mcp` lists `t3o_codex` (10 tools). Existing `.codex/` MCP servers/hooks and `.gitignore` remain untouched.
@@ -138,9 +138,9 @@ Full guide: [docs/codex/installation.md](docs/codex/installation.md).
 Want a **Codex thread inside T3 Code** to route simple/standard/complex tasks across **any LLM configured in T3 Code** (`codex`, `opencode`, `antigravity`, `claudeAgent`, etc.) with automatic `[T3O_SIGNAL_V1]` wake-ups?
 
 ```bash
-t3o-codex t3-providers
-t3o-codex t3-route --project my-app --set simple=antigravity:gemini-3.8-flash-low:low
-t3o-codex t3-route --project my-app --set complex=codex:gpt-6.1-sol:high
+t3o t3-providers
+t3o t3-route --project my-app --set simple=antigravity:gemini-3.8-flash-low:low
+t3o t3-route --project my-app --set complex=codex:gpt-6.1-sol:high
 ```
 
 See [docs/codex/t3-multi-llm.md](docs/codex/t3-multi-llm.md) and [codex/skills/t3-setup/SKILL.md](codex/skills/t3-setup/SKILL.md).

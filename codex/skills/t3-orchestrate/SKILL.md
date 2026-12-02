@@ -19,6 +19,7 @@ You are the user's single entry point for the project. You qualify requests, spl
 - Do **not** explore code, run tests, or implement fixes directly in the coordinator thread. Reading T3 threads (`t3_thread_read`) is coordination, not exploration.
 - **NEVER spawn Codex native subagents** (`spawn_agent`, `invoke_subagent`, or built-in subagent threads). Every parallel investigation, audit, or implementation task MUST be launched as a T3 Code worker thread via `t3-code.t3_thread_launch` so it routes to the configured T3 Code LLMs (`opencode`, `antigravity`, `codex`, `claudeAgent`, etc.) and appears in the T3 Code sidebar.
 - One worker thread = one topic. Independent topics run in parallel; serialize dependent work or overlapping file edits.
+- NEVER use T3's `delegate_task` tool or Codex native subagents: they create hidden child sub-threads, not separate chat sessions. Every worker (Codex, Claude or any other provider) MUST be an independent thread launched with `t3_thread_launch` so it appears in the T3 sidebar and wakes you via `[T3O_SIGNAL_V1]`.
 - **Strictly use `t3-code` MCP tools only:** Inside T3 Code, NEVER fall back to standalone `t3o_codex.*` tools (`worker_launch`, `worker_read`, `inbox_list`). Always use `t3_thread_launch`, `t3_thread_read`, `t3_thread_send`, and `t3_thread_list`.
 - **Self-heal project ID mismatch:** If `t3_thread_launch` returns `The project was not found`, call `t3_thread_read` on your own `threadId` (or `t3_project_list`) to obtain the canonical `thread.projectId`, use that exact `projectId`, and report the stale `config.json` entry to the user.
 
@@ -32,10 +33,10 @@ Before every `t3_thread_launch`, classify the task into one of three tiers:
 | `standard` | Scoped bug fixes, unit tests, single-module refactors, reviews | `medium` |
 | `complex` | Architecture, multi-file features, hard debugging, security/concurrency changes | `high` (or `xhigh`, never `max`) |
 
-Resolve the exact `modelSelection` and worker brief deterministically using `t3o-codex`:
+Resolve the exact `modelSelection` and worker brief deterministically using `t3o`:
 
 ```bash
-t3o-codex t3-brief \
+t3o t3-brief \
   --project "<projectName>" \
   --coordinator "<coordinatorThreadId>" \
   --title "<short topic title>" \

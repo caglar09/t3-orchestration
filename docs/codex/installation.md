@@ -39,9 +39,9 @@ node ~/t3-orchestration/codex/scripts/doctor.mjs
 
 `doctor.mjs` checks macOS (`darwin`), Node `>=22`, `codex --version`, Python `>=3.9` (only when a configured project has `memoryEnabled: true`), manifest validity, and prints a manual hook-trust checklist. It never reads credentials or mutates global Codex settings.
 
-### 2. One-command project integration (`t3o-codex` CLI — recommended)
+### 2. One-command project integration (`t3o` CLI — recommended)
 
-Link the CLI once so you can run `t3o-codex` inside any project directory:
+Link the CLI once so you can run `t3o` inside any project directory:
 
 ```bash
 (cd ~/t3-orchestration/codex && npm link)
@@ -53,10 +53,10 @@ Then inside any existing project:
 
 ```bash
 cd /path/to/your-project
-t3o-codex init                  # read-only default; merges .codex/config.toml & hooks.json, updates .git/info/exclude, registers in ~/.t3-orchestration/codex/config.json
-t3o-codex update --allow-write  # safely refreshes paths/options without overwriting unrelated .codex/ entries or project ID
-t3o-codex status                # inspect registration and .codex/ files
-t3o-codex uninstall             # removes only t3o_codex entries and config registration; preserves ~/.t3-orchestration/codex/projects/
+t3o init                  # read-only default; merges .codex/config.toml & hooks.json, updates .git/info/exclude, registers in ~/.t3-orchestration/codex/config.json
+t3o update --allow-write  # safely refreshes paths/options without overwriting unrelated .codex/ entries or project ID
+t3o status                # inspect registration and .codex/ files
+t3o uninstall             # removes only t3o_codex entries and config registration; preserves ~/.t3-orchestration/codex/projects/
 ```
 
 ### 3. Alternative: Native plugin / manual direct setup
@@ -170,3 +170,13 @@ To remove the Codex integration while preserving your project history and memory
 2. Optionally remove the project entry from `~/.t3-orchestration/codex/config.json`.
 3. **Leave `~/.t3-orchestration/codex/projects/` intact** unless you explicitly want to delete durable worker state, worktrees, and SQLite memory libraries.
 4. Your original Claude Code / T3 Code setup (`~/.t3-orchestration/config.json`, root `hooks/register.mjs`, `skills/`) remains completely unchanged.
+
+## Checking and repairing a project's integration
+
+`t3o status [dir]` now reports `integration: none | partial | full` plus an actionable `issues` list (unregistered project, missing `t3o_codex` MCP entry, missing host session ID, only the T3 reminder hook installed, or absolute paths in `.codex/` that no longer exist). `t3o doctor <dir>` adds the same result as a `project_integration` check.
+
+`t3o t3-hook` installs only the T3 reminder hook. It does not register the MCP server or the project, so a project set up this way reports `partial`. Run `t3o init <dir>` for the full bridge.
+
+`init` writes `T3O_CODEX_HOST_SESSION_ID` into the project-scoped `.codex/config.toml` MCP `env`, so Codex Desktop does not need to inject it separately.
+
+Generated commands use this machine's node binary and plugin checkout paths. For a `.codex/` that is shared or copied between machines, pass `--portable` (bare `node`) or `--node <path>` to `init`, `update` and `t3-hook`, then re-run `update` if the plugin checkout moves. `uninstall` now removes the T3 reminder hook as well.

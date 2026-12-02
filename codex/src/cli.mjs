@@ -26,7 +26,13 @@ const BEGIN_MARKER = "# BEGIN t3-orchestration-codex";
 const END_MARKER = "# END t3-orchestration-codex";
 const HOOK_CONTEXT_SUBSTR = "hooks/context.mjs";
 const T3_HOOK_SUBSTR = "hooks/t3-context.mjs";
+import { inspectIntegration, loadT3Registration } from "./integration.mjs";
+
 const DEFAULT_PLUGIN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+function effectiveNode(nodeExec, portable) {
+  return portable ? "node" : nodeExec;
+}
 
 function shellQuote(value) {
   return `'${String(value).replace(/'/g, `'\\''`)}'`;
@@ -116,6 +122,10 @@ function isManagedHookEntry(entry) {
   );
 }
 
+function isAnyManagedHookEntry(entry) {
+  return isManagedHookEntry(entry) || isManagedT3HookEntry(entry);
+}
+
 function readExistingHooks(hooksPath) {
   if (!fs.existsSync(hooksPath)) {
     return { hooks: {} };
@@ -164,7 +174,7 @@ function removeManagedHooks(hooksPath) {
   const existingSubmit = Array.isArray(parsed.hooks.UserPromptSubmit)
     ? parsed.hooks.UserPromptSubmit
     : [];
-  const remainingSubmit = existingSubmit.filter((entry) => !isManagedHookEntry(entry));
+  const remainingSubmit = existingSubmit.filter((entry) => !isAnyManagedHookEntry(entry));
   const changed = remainingSubmit.length !== existingSubmit.length;
   if (!changed) return false;
 
@@ -210,8 +220,10 @@ export function installT3Hook({
   projectName,
   pluginRoot = DEFAULT_PLUGIN_ROOT,
   nodeExec = process.execPath,
+  portable = false,
   excludeGit = true,
 } = {}) {
+  nodeExec = effectiveNode(nodeExec, portable);
   const root = resolveCanonicalTargetDir(targetDir);
   const slug = projectName || deriveSlug(root);
   const hooksPath = path.join(root, ".codex", "hooks.json");
@@ -256,8 +268,10 @@ export function initProject({
   configPath = defaultConfigPath(),
   pluginRoot = DEFAULT_PLUGIN_ROOT,
   nodeExec = process.execPath,
+  portable = false,
   excludeGit = true,
 } = {}) {
+  nodeExec = effectiveNode(nodeExec, portable);
   const canonicalRoot = resolveCanonicalTargetDir(targetDir);
   const codexDir = path.join(canonicalRoot, ".codex");
   const hooksPath = path.join(codexDir, "hooks.json");
@@ -270,7 +284,7 @@ export function initProject({
   const already = existingConfig.projects.find((p) => p.root === canonicalRoot);
   if (already) {
     throw new Error(
-      `Project "${already.name}" is already registered for ${canonicalRoot}. Run "t3o-codex update" to refresh it.`,
+      `Project "${already.name}" is already registered for ${canonicalRoot}. Run "t3o update" to refresh it.`,
     );
   }
 
@@ -327,8 +341,10 @@ export function updateProject({
   configPath = defaultConfigPath(),
   pluginRoot = DEFAULT_PLUGIN_ROOT,
   nodeExec = process.execPath,
+  portable = false,
   excludeGit = true,
 } = {}) {
+  nodeExec = effectiveNode(nodeExec, portable);
   const canonicalRoot = resolveCanonicalTargetDir(targetDir);
   const codexDir = path.join(canonicalRoot, ".codex");
   const hooksPath = path.join(codexDir, "hooks.json");
@@ -340,7 +356,7 @@ export function updateProject({
   const index = existingConfig.projects.findIndex((p) => p.root === canonicalRoot);
   if (index === -1) {
     throw new Error(
-      `Project at ${canonicalRoot} is not registered. Run "t3o-codex init" first.`,
+      `Project at ${canonicalRoot} is not registered. Run "t3o init" first.`,
     );
   }
 
@@ -391,6 +407,8 @@ export function updateProject({
 export function getProjectStatus({
   targetDir = process.cwd(),
   configPath = defaultConfigPath(),
+  t3ConfigPath,
+  t3RoutingPath,
 } = {}) {
   const canonicalRoot = resolveCanonicalTargetDir(targetDir);
   const config = loadConfig(configPath);
@@ -413,12 +431,19 @@ export function getProjectStatus({
     }
   }
 
+  const { t3Project: t3Entry, t3Routing } = loadT3Registration(canonicalRoot, { t3ConfigPath, t3RoutingPath });
+  const integration = inspectIntegration({ root: canonicalRoot, project, t3Project: t3Entry, t3Routing });
+
   return {
     root: canonicalRoot,
     registered: Boolean(project),
     project,
     mcpConfigured,
     hookConfigured,
+    t3HookConfigured: integration.hooks.t3,
+    integration: integration.integration,
+    mode: integration.mode,
+    issues: integration.issues,
     gitExcluded: hasGitExclude(canonicalRoot),
     configPath,
   };
@@ -487,6 +512,10 @@ function parseFlags(args) {
       flags.memoryEnabled = true;
     } else if (arg === "--no-memory") {
       flags.memoryEnabled = false;
+    } else if (arg === "--portable") {
+      flags.portable = true;
+    } else if (arg === "--node" && args[i + 1]) {
+      flags.nodeExec = args[++i];
     } else if (arg === "--no-exclude") {
       flags.excludeGit = false;
     } else if (arg === "--name" && args[i + 1]) {
@@ -533,19 +562,19 @@ function parseFlags(args) {
   return { positionals, flags };
 }
 
-const HELP_TEXT = `t3o-codex — Local Codex App & T3 Code Multi-LLM orchestration CLI
+const HELP_TEXT = `t3o — Local Codex App & T3 Code Multi-LLM orchestration CLI
 
 Usage:
-  t3o-codex init [dir] [options]       Initialize standalone Codex orchestration in a project
-  t3o-codex update [dir] [options]     Update .codex paths and project settings safely
-  t3o-codex status [dir] [options]     Inspect project registration and .codex files
-  t3o-codex uninstall [dir] [options]  Remove t3o_codex entries (preserves user state)
-  t3o-codex doctor                     Run environment & manifest diagnostics
-  t3o-codex pair                       Generate a single-use out-of-band pairing code
-  t3o-codex t3-providers [options]     List enabled T3 Code LLM providers & models
-  t3o-codex t3-route [options]         Select or configure simple/standard/complex T3 LLM routing
-  t3o-codex t3-brief [options]         Generate modelSelection + wake-up brief for t3_thread_launch
-  t3o-codex t3-hook [dir] [options]    Install per-prompt T3 Coordinator reminder hook in .codex/hooks.json
+  t3o init [dir] [options]       Initialize standalone Codex orchestration in a project
+  t3o update [dir] [options]     Update .codex paths and project settings safely
+  t3o status [dir] [options]     Inspect project registration and .codex files
+  t3o uninstall [dir] [options]  Remove t3o_codex entries (preserves user state)
+  t3o doctor [dir]               Run environment & manifest diagnostics (+ project integration check when dir is given)
+  t3o pair                       Generate a single-use out-of-band pairing code
+  t3o t3-providers [options]     List enabled T3 Code LLM providers & models
+  t3o t3-route [options]         Select or configure simple/standard/complex T3 LLM routing
+  t3o t3-brief [options]         Generate modelSelection + wake-up brief for t3_thread_launch
+  t3o t3-hook [dir] [options]    Install per-prompt T3 Coordinator reminder hook in .codex/hooks.json
 
 Options:
   --name <slug>            Project slug (default: derived from directory name)
@@ -556,6 +585,8 @@ Options:
   --no-memory              Disable memory on update
   --library-path <path>    Custom canonical memory library directory
   --config <path>          Override ~/.t3-orchestration/codex/config.json
+  --portable               Write bare "node" instead of this machine's node binary path
+  --node <path>            Use this node binary in generated MCP/hook commands
   --no-exclude             Skip adding .codex/ to .git/info/exclude
   --project <slug>         T3 project slug (for t3-route / t3-brief)
   --tier <tier>            Task complexity tier: simple | standard | complex
@@ -598,6 +629,8 @@ export async function runCli(
       ...(flags.configPath ? { configPath: flags.configPath } : {}),
       ...(flags.pluginRoot ? { pluginRoot: flags.pluginRoot } : {}),
       excludeGit: flags.excludeGit,
+      ...(flags.portable ? { portable: true } : {}),
+      ...(flags.nodeExec ? { nodeExec: flags.nodeExec } : {}),
     };
 
     let result;
@@ -625,6 +658,7 @@ export async function runCli(
     } else if (subcommand === "doctor") {
       result = await doctor({
         ...(flags.configPath ? { configPath: flags.configPath } : {}),
+        ...(positionals[0] ? { projectDir: positionals[0] } : {}),
       });
     } else if (subcommand === "pair") {
       const stateRoot = flags.configPath ? path.dirname(flags.configPath) : undefined;
@@ -646,7 +680,23 @@ export async function runCli(
           projectName: flags.project,
           ...parsed,
         });
-        result = { project: flags.project, routingPath, saved };
+        const warnings = [];
+        try {
+          const { providers } = readT3Providers({
+            ...(flags.settingsPath ? { settingsPath: flags.settingsPath } : {}),
+            ...(flags.manifestPath ? { manifestPath: flags.manifestPath } : {}),
+          });
+          const inst = providers.find((p) => p.instanceId === parsed.instanceId);
+          if (!inst) {
+            warnings.push(`T3 instance "${parsed.instanceId}" is not enabled in T3 settings.`);
+          } else if (inst.models.length > 0 && parsed.model && !inst.models.some((m) => m.slug === parsed.model)) {
+            warnings.push(`Model "${parsed.model}" is not in the T3 manifest for "${parsed.instanceId}"; launches may fail. Run "t3o t3-providers".`);
+          }
+        } catch {
+          /* T3 settings unavailable: skip validation */
+        }
+        for (const w of warnings) process.stderr.write(`[t3o] WARNING: ${w}\n`);
+        result = { project: flags.project, routingPath, saved, ...(warnings.length ? { warnings } : {}) };
       } else {
         const { providers } = readT3Providers({
           ...(flags.settingsPath ? { settingsPath: flags.settingsPath } : {}),
@@ -665,6 +715,8 @@ export async function runCli(
         targetDir,
         ...(flags.project ? { projectName: flags.project } : {}),
         ...(flags.pluginRoot ? { pluginRoot: flags.pluginRoot } : {}),
+        ...(flags.portable ? { portable: true } : {}),
+        ...(flags.nodeExec ? { nodeExec: flags.nodeExec } : {}),
         excludeGit: flags.excludeGit,
       });
     } else if (subcommand === "t3-brief") {
@@ -699,13 +751,13 @@ export async function runCli(
         brief: briefText,
       };
     } else {
-      throw new Error(`Unknown command: ${subcommand}. Run "t3o-codex --help".`);
+      throw new Error(`Unknown command: ${subcommand}. Run "t3o --help".`);
     }
 
     if (flags.json || subcommand === "doctor" || subcommand === "pair") {
       io.stdout(`${JSON.stringify(result, null, 2)}\n`);
     } else if (subcommand === "t3-providers") {
-      const lines = ["[t3o-codex] Enabled T3 Code LLM providers:"];
+      const lines = ["[t3o] Enabled T3 Code LLM providers:"];
       for (const p of result.providers) {
         const models = p.models.length > 0
           ? p.models.map((m) => `${m.slug} [${m.tier}]`).join(", ")
@@ -715,10 +767,10 @@ export async function runCli(
       io.stdout(`${lines.join("\n")}\n`);
     } else if (subcommand === "t3-route") {
       if (result.saved) {
-        io.stdout(`[t3o-codex] Saved routing policy for "${result.project}" in ${result.routingPath}\n`);
+        io.stdout(`[t3o] Saved routing policy for "${result.project}" in ${result.routingPath}\n`);
       } else {
         io.stdout(
-          `[t3o-codex] tier=${result.tier} (${result.source}): instanceId=${result.modelSelection.instanceId}, model=${result.modelSelection.model ?? "default"}, effort=${result.modelSelection.options[0].value}\n` +
+          `[t3o] tier=${result.tier} (${result.source}): instanceId=${result.modelSelection.instanceId}, model=${result.modelSelection.model ?? "default"}, effort=${result.modelSelection.options[0].value}\n` +
           `  reason: ${result.reason}\n`,
         );
       }
@@ -726,12 +778,12 @@ export async function runCli(
       io.stdout(`${result.brief}\n`);
     } else if (subcommand === "t3-hook") {
       io.stdout(
-        `[t3o-codex] Installed T3 Coordinator reminder hook for "${result.project}" at ${result.hooksPath}\n` +
+        `[t3o] Installed T3 Coordinator reminder hook for "${result.project}" at ${result.hooksPath}\n` +
         `  - Next: trust UserPromptSubmit in Codex /hooks if prompted; this hook stays fail-closed in manual chats.\n`,
       );
     } else if (subcommand === "init" || subcommand === "update") {
       io.stdout(
-        `[t3o-codex] ${subcommand} complete for "${result.project.name}" (${result.project.root})\n` +
+        `[t3o] ${subcommand} complete for "${result.project.name}" (${result.project.root})\n` +
         `  - MCP config: ${result.tomlPath}\n` +
         `  - Hook config: ${result.hooksPath}\n` +
         `  - Mode: ${result.project.allowWrite ? "write-enabled (worktrees)" : "read-only (default)"}, maxWorkers=${result.project.maxWorkers}, memory=${result.project.memoryEnabled}\n` +
@@ -739,20 +791,23 @@ export async function runCli(
       );
     } else if (subcommand === "status") {
       io.stdout(
-        `[t3o-codex] status for ${result.root}\n` +
+        `[t3o] status for ${result.root}\n` +
         `  - registered: ${result.registered}${result.project ? ` (${result.project.name}, allowWrite=${result.project.allowWrite}, maxWorkers=${result.project.maxWorkers})` : ""}\n` +
         `  - .codex/config.toml (t3o_codex): ${result.mcpConfigured}\n` +
         `  - .codex/hooks.json (context.mjs): ${result.hookConfigured}\n` +
+        `  - .codex/hooks.json (t3-context.mjs): ${result.t3HookConfigured}\n` +
+        `  - integration: ${result.integration}\n` +
+        result.issues.map((i) => `    ! ${i}\n`).join("") +
         `  - .git/info/exclude (.codex/): ${result.gitExcluded}\n`,
       );
     } else if (subcommand === "uninstall" || subcommand === "remove") {
       io.stdout(
-        `[t3o-codex] uninstalled from ${result.root} (removedFromConfig=${result.removedFromConfig}, mcpRemoved=${result.mcpRemoved}, hookRemoved=${result.hookRemoved}; ~/.t3-orchestration/codex/projects/ preserved).\n`,
+        `[t3o] uninstalled from ${result.root} (removedFromConfig=${result.removedFromConfig}, mcpRemoved=${result.mcpRemoved}, hookRemoved=${result.hookRemoved}; ~/.t3-orchestration/codex/projects/ preserved).\n`,
       );
     }
     return 0;
   } catch (err) {
-    io.stderr(`t3o-codex error: ${err instanceof Error ? err.message : String(err)}\n`);
+    io.stderr(`t3o error: ${err instanceof Error ? err.message : String(err)}\n`);
     return 1;
   }
 }

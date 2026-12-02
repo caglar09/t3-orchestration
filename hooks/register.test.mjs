@@ -39,6 +39,7 @@ function harness(page, { failMcp = false, hangMcp = false, config = { projects: 
   const sends = [];
   const logs = [];
   const reads = [];
+  const readArgs = [];
   register((name, handler) => handlers.set(name, handler));
   const api = {
     env: { get: async (name) => (name === "HOME" ? "/home/user" : undefined) },
@@ -58,13 +59,13 @@ function harness(page, { failMcp = false, hangMcp = false, config = { projects: 
         if (failMcp) throw new Error("Disconnected");
         if (hangMcp) return new Promise(() => {});
         if (tool === "t3_thread_configure") return { structuredContent: { threadId: page.thread.threadId } };
-        if (tool === "t3_thread_read") return { structuredContent: page };
+        if (tool === "t3_thread_read") { readArgs.push(args); return { structuredContent: page }; }
         sends.push(args);
         return { structuredContent: { delivery: "queued" } };
       },
     },
   };
-  return { handlers, api, sends, logs, reads };
+  return { handlers, api, sends, logs, reads, readArgs };
 }
 
 const passThrough = async (event) => event;
@@ -188,4 +189,12 @@ test("an unsafe name or an incomplete project entry is ignored", async () => {
   const incomplete = { ...project, coordinatorThreadId: null };
   const empty = harness(noSender, { config: { projects: [incomplete] } });
   assert.equal(await empty.handlers.get("prompt.submit")(empty.api, prompt, passThrough), prompt);
+});
+
+test("scope detection reads the thread's FIRST message, not the newest (T3 0.1.11 limit:1 returns the tail)", async () => {
+  const { handlers, api, sends, readArgs } = harness(workerPage());
+  await handlers.get("classic.Stop")(api, { session_id: "s1" }, passThrough);
+  assert.equal(readArgs[0].beforePosition, 1);
+  assert.equal(readArgs[0].limit, 1);
+  assert.equal(sends.length, 1);
 });

@@ -232,7 +232,7 @@ test("runCli dispatches init, status, update, uninstall, and --help cleanly", as
 
   const helpIo = capture();
   assert.equal(await runCli(["--help"], helpIo), 0);
-  assert.match(helpIo.out, /t3o-codex/);
+  assert.match(helpIo.out, /t3o/);
 
   const initIo = capture();
   assert.equal(await runCli(["init", repo, "--config", configPath, "--json"], initIo), 0);

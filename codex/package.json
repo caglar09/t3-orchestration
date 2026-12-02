@@ -11,7 +11,7 @@
     "node": ">=22"
   },
   "bin": {
-    "t3o-codex": "./scripts/cli.mjs"
+    "t3o": "./scripts/cli.mjs"
   },
   "scripts": {
     "test": "node --test test/*.test.mjs",
