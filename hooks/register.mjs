@@ -85,12 +85,16 @@ async function currentScope($) {
 
   const configuration = resultData(await callT3($, "t3_thread_configure", {}));
   if (typeof configuration.threadId !== "string") return null;
-  const page = resultData(await callT3($, "t3_thread_read", {
-    threadId: configuration.threadId,
-    limit: 1,
-    maxCharsPerItem: 1,
-    runLimit: 1,
-  }));
+  // Newer T3 builds return the NEWEST item for `limit: 1`; the creation check needs the thread's
+  // first message (position 0), so ask for the items before position 1. Older builds that reject
+  // `beforePosition` fall back to the plain call, which returned the first item there.
+  const readArgs = { threadId: configuration.threadId, limit: 1, maxCharsPerItem: 1, runLimit: 1 };
+  let page;
+  try {
+    page = resultData(await callT3($, "t3_thread_read", { ...readArgs, beforePosition: 1 }));
+  } catch {
+    page = resultData(await callT3($, "t3_thread_read", readArgs));
+  }
   if (page.thread?.threadId !== configuration.threadId) return null;
 
   const scope = scopeFor(page, projects);
