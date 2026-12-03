@@ -1,15 +1,24 @@
 #!/usr/bin/env node
 /**
- * Prints the plan usage of every Claude account configured in T3 Code and recommends the
- * provider instance to launch the next worker on. The coordinator runs it before
+ * Prints the plan usage of every Claude and Codex account configured in T3 Code and recommends,
+ * per provider, the instance to launch the next worker on. The coordinator runs it before
  * `t3_thread_launch`; it sends no prompt and consumes no usage.
  *
- * Accounts are the enabled `claudeAgent` instances of T3's settings: each `homePath` is a
- * separate CLAUDE_CONFIG_DIR, so a separate login.
+ *   node scripts/accounts.mjs            # Claude and Codex
+ *   node scripts/accounts.mjs claude     # or: codex
  *
- * Usage relies on the Claude Agent SDK's experimental usage API (the one T3 itself uses). If it
- * fails, the account is reported as unknown and the coordinator falls back to its default.
+ * Claude accounts are the enabled `claudeAgent` instances of T3's settings: each `homePath` is a
+ * separate CLAUDE_CONFIG_DIR, so a separate login. Usage relies on the Claude Agent SDK's
+ * experimental usage API (the one T3 itself uses).
+ *
+ * Codex accounts are the enabled `codex` instances: each login lives in its `shadowHomePath`, or
+ * else its `homePath` (CODEX_HOME). Usage comes from `codex app-server`'s
+ * `account/rateLimits/read` (5-hour and weekly windows), without starting a thread.
+ *
+ * If a probe fails, the account is reported as unknown and the coordinator falls back to its
+ * default instance.
  */
+import { spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
@@ -21,14 +30,20 @@ const PROBE_TIMEOUT_MS = 15_000;
 const SESSION_LIMIT_PERCENT = 90;
 const WEEKLY_LIMIT_PERCENT = 97;
 
-export async function readAccounts(settingsPath = SETTINGS_PATH) {
+export const DRIVERS = { claude: "claudeAgent", codex: "codex" };
+
+export async function readAccounts(settingsPath = SETTINGS_PATH, driver = DRIVERS.claude) {
   const settings = JSON.parse(await readFile(settingsPath, "utf8"));
   return Object.entries(settings.providerInstances ?? {})
-    .filter(([, instance]) => instance.driver === "claudeAgent" && instance.enabled !== false)
+    .filter(([, instance]) => instance.driver === driver && instance.enabled !== false)
     .map(([instanceId, instance]) => ({
       instanceId,
+      driver,
       label: instance.displayName ?? instanceId,
-      configDirectory: configDirectoryOf(instance.config?.homePath),
+      configDirectory: driver === DRIVERS.codex
+        ? configDirectoryOf(instance.config?.shadowHomePath) ?? configDirectoryOf(instance.config?.homePath)
+        : configDirectoryOf(instance.config?.homePath),
+      ...(driver === DRIVERS.codex ? { binaryPath: instance.config?.binaryPath?.trim() || "codex" } : {}),
     }));
 }
 
@@ -71,6 +86,79 @@ async function probeUsage(account) {
   }
 }
 
+/** Converts a Codex rate-limit window to the shape the Claude probe returns. */
+export function codexWindow(window) {
+  if (!window || typeof window.usedPercent !== "number") return null;
+  return {
+    utilization: window.usedPercent,
+    resets_at: typeof window.resetsAt === "number" ? new Date(window.resetsAt * 1000).toISOString() : null,
+  };
+}
+
+export function codexUsage(result) {
+  const limits = result?.rateLimits ?? result?.rateLimitsByLimitId?.codex ?? null;
+  return { session: codexWindow(limits?.primary), weekly: codexWindow(limits?.secondary) };
+}
+
+/** Asks a short-lived `codex app-server` for the account's rate limits; sends no prompt. */
+async function probeCodexUsage(account) {
+  const environment = { ...process.env };
+  // Subscription accounts only: an API key has no plan windows.
+  delete environment.OPENAI_API_KEY;
+  if (account.configDirectory) environment.CODEX_HOME = account.configDirectory;
+  const child = spawn(account.binaryPath ?? "codex", ["app-server"], { env: environment, cwd: homedir(), stdio: ["pipe", "pipe", "ignore"] });
+  child.stdin.on("error", () => {});
+  const pending = new Map();
+  let buffer = "";
+  child.stdout.setEncoding("utf8");
+  child.stdout.on("data", (chunk) => {
+    buffer += chunk;
+    let newline;
+    while ((newline = buffer.indexOf("\n")) >= 0) {
+      const line = buffer.slice(0, newline);
+      buffer = buffer.slice(newline + 1);
+      let message;
+      try {
+        message = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      const waiter = pending.get(message.id);
+      if (!waiter) continue;
+      pending.delete(message.id);
+      if (message.error) waiter.fail(new Error(message.error.message ?? "app-server error"));
+      else waiter.done(message.result);
+    }
+  });
+  const exited = new Promise((_, fail) => {
+    child.on("error", fail);
+    child.on("exit", (code) => fail(new Error(`codex app-server exited (${code})`)));
+  });
+  let nextId = 1;
+  const request = (method, params) => new Promise((done, fail) => {
+    const id = nextId++;
+    pending.set(id, { done, fail });
+    child.stdin.write(`${JSON.stringify({ id, method, params })}\n`);
+  });
+  const timeout = new Promise((_, fail) => setTimeout(() => fail(new Error("timeout")), PROBE_TIMEOUT_MS).unref());
+  // Both reject after the race is settled too (the child is killed below); that is expected.
+  exited.catch(() => {});
+  timeout.catch(() => {});
+  try {
+    return await Promise.race([
+      (async () => {
+        await request("initialize", { clientInfo: { name: "t3_orchestration_accounts", title: "t3-orchestration", version: "0.2.0" } });
+        child.stdin.write(`${JSON.stringify({ method: "initialized", params: {} })}\n`);
+        return codexUsage(await request("account/rateLimits/read", {}));
+      })(),
+      exited,
+      timeout,
+    ]);
+  } finally {
+    child.kill();
+  }
+}
+
 /**
  * Drains the emptiest usable account first and keeps the fullest in reserve, so quota left on a
  * nearly spent account is used before its reset instead of being lost.
@@ -90,30 +178,42 @@ function formatWindow(window) {
   return `${Math.round(window.utilization)}% used${reset}`;
 }
 
-export function report(accounts, choice) {
+export function report(accounts, choice, heading = "Claude accounts:") {
   const lines = accounts.map((account) =>
     `- ${account.label} (${account.instanceId}): session ${formatWindow(account.session)}; ` +
     `week ${formatWindow(account.weekly)}${account.error ? `; usage unavailable (${account.error})` : ""}`);
   const verdict = choice
     ? `Launch on instanceId "${choice.instanceId}" (${choice.label}): the emptiest account that can still work.`
     : "No account is clearly usable: keep the default instance and tell the user.";
-  return ["Claude accounts:", ...lines, verdict].join("\n");
+  return [heading, ...lines, verdict].join("\n");
+}
+
+async function section(name) {
+  const heading = `${name === "codex" ? "Codex" : "Claude"} accounts:`;
+  try {
+    const accounts = await readAccounts(SETTINGS_PATH, DRIVERS[name]);
+    if (accounts.length === 0) return `${heading} none configured in T3.`;
+    const probe = name === "codex" ? probeCodexUsage : probeUsage;
+    const measured = await Promise.all(accounts.map(async (account) => {
+      try {
+        return { ...account, ...(await probe(account)) };
+      } catch (error) {
+        return { ...account, error: error instanceof Error ? error.message : String(error) };
+      }
+    }));
+    return report(measured, recommend(measured), heading);
+  } catch (error) {
+    return `${heading} usage unavailable (${error.message}). Keep the default instance.`;
+  }
 }
 
 async function main() {
-  const accounts = await readAccounts();
-  const measured = await Promise.all(accounts.map(async (account) => {
-    try {
-      return { ...account, ...(await probeUsage(account)) };
-    } catch (error) {
-      return { ...account, error: error instanceof Error ? error.message : String(error) };
-    }
-  }));
-  console.log(report(measured, recommend(measured)));
+  const requested = process.argv[2];
+  const names = requested && DRIVERS[requested] ? [requested] : Object.keys(DRIVERS);
+  const sections = await Promise.all(names.map(section));
+  console.log(sections.join("\n\n"));
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
-  main().catch((error) => {
-    console.log(`Claude accounts: usage unavailable (${error.message}). Keep the default instance.`);
-  });
+  main();
 }

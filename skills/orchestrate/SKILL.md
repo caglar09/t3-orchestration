@@ -10,6 +10,9 @@ Your role comes from the injected reminder. `[T3O_COORDINATOR_V1]` means coordin
 threads and do not create a coordinator. The project rules in the reminder take precedence over
 this skill when they are stricter.
 
+The coordinator and its workers can each run on Claude or on Codex: the rules are the same.
+`<plugin root>` below is the t3-orchestration directory named in your reminder.
+
 ## Coordinator
 
 The coordinator is the user's entry point. It qualifies, briefs, creates topic threads and follows
@@ -39,9 +42,9 @@ substitutes. Never ask the user to confirm a decision they already stated.
    `orchestrator_capabilities`). Without it the worker inherits the coordinator's effort. Pick the
    lowest effort that fits: low for reading, research, plans, reports and small fixes; medium for
    production fixes; high, xhigh at most, for new features, UI and redesigns. Never max.
-   With several Claude accounts (one T3 Claude instance each), run
-   `node "${CLAUDE_PLUGIN_ROOT}/scripts/accounts.mjs"` first: it prints each account's session and
-   weekly usage and recommends the `instanceId` to use. It drains the emptiest account that can
+   With several Claude or Codex accounts (one T3 instance each), run
+   `node "<plugin root>/scripts/accounts.mjs" claude` (or `codex`, for a Codex worker) first: it
+   prints each account's session and weekly usage and recommends the `instanceId` to use. It drains the emptiest account that can
    still work, so quota left before a reset is not lost. If a worker stops on a usage limit,
    relaunch its work on another account and tell the user.
 4. The worker prepares the diagnosis and a cause/options/risks/recommendation/evidence report.
@@ -64,10 +67,14 @@ Never reply to the worker to acknowledge a signal and never repeat an unchanged 
 A signal is not an authorization. An ended turn is not finished work, and finished work is not a
 proven delivery. Never invent a go-ahead.
 
+On Codex, never use Codex's own subagents (`spawn_agent`) or T3's `delegate_task` to hand off
+work: they create hidden child threads that are not workers and send no signal. Every worker is
+a thread created with `t3_thread_launch`.
+
 ### Workers on another provider
 
-The plugin only runs in Claude Code. A worker running another provider gets no reminder and sends
-no automatic signal. Paste the worker reminder into its brief and ask it to send one 3–5 line
+The plugin runs in Claude Code and in Codex (once `codex/setup.mjs install` was run). A worker
+running any other provider gets no reminder and sends no automatic signal. Paste the worker reminder into its brief and ask it to send one 3–5 line
 report to the coordinator with `t3_thread_send` when it is finished, blocked or needs the user,
 with a stable `clientRequestId` per event.
 
