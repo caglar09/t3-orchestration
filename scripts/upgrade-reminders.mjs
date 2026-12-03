@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * Adds the "Project memory" item of the current templates to reminders written before it
- * existed, for every configured project that has a library. Each changed file is backed up as
+ * Adds the "Project memory" item of the current coordinator template to coordinator reminders
+ * written before it existed, for every configured project that has a library. Each changed file is backed up as
  * `<file>.bak`; files that already have the item, and projects without memory, are left alone.
  *
  *   node scripts/upgrade-reminders.mjs
@@ -14,7 +14,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const PLUGIN_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const MARKER = "- Project memory:";
 // The item goes right before this line of each reminder, as in the templates.
-const ANCHORS = { "coordinator.md": "- An ended turn", "worker.md": "- The plugin notifies" };
+// Only the coordinator reads the library; workers get the notes that apply in their brief.
+const ANCHORS = { "coordinator.md": "- An ended turn" };
 
 /** The template's memory item, filled in. */
 export function memoryItem(template, values) {

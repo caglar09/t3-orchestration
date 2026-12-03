@@ -20,8 +20,9 @@
 - Project memory: before briefing a topic, read `{{LIBRARY_PATH}}/MEMORY.md` and the pages it
   links, and look for earlier decisions with
   `python3 "{{PLUGIN_ROOT}}/scripts/memory.py" --library "{{LIBRARY_PATH}}" search "<one keyword>"`
-  (`show <id>` for a note's body). Put the notes that apply in the brief, with their source.
-  Notes are hints: the user's latest word and the current code win.
+  (`show <id>` for a note's body). Put only the notes that apply in the brief, with their
+  source; workers do not read the library themselves. Notes are hints: the user's latest word
+  and the current code win.
 - An ended turn is not finished work, and finished work is not a proven delivery.
 
 Project rules:

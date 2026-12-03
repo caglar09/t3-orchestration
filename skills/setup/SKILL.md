@@ -94,7 +94,7 @@ returned `threadId` and `link`. Suggest the user pins it.
 2. Fill `<plugin root>/templates/coordinator.md` and `worker.md`: replace
    `{{PROJECT_NAME}}`, `{{COORDINATOR_THREAD_ID}}`, `{{PLUGIN_ROOT}}` (the plugin directory),
    `{{LIBRARY_PATH}}` (the absolute library path) and `{{PROJECT_RULES}}` (a short bullet list).
-   Without memory, delete the `- Project memory:` item from both instead.
+   Without memory, delete the `- Project memory:` item from `coordinator.md` instead.
    Write them as `coordinator.md` and `worker.md` in that directory.
 3. Multiple accounts (optional):
    - Claude: each account is its own T3 Claude instance with its own `homePath` (a separate
@@ -143,7 +143,7 @@ Report what was created, with the exact links, and what remains unverified.
    `git -C "<plugin root>" pull --ff-only`. Stop on any conflict or local change.
 2. Show `git log` and the diff of `templates/` between the two commits. The user's reminder files
    are theirs: propose the template changes, never overwrite them. For example, a project with a
-   library whose reminders have no `- Project memory:` item should get it, filled in.
+   library whose `coordinator.md` has no `- Project memory:` item should get it, filled in.
 3. Run `npm install --prefix "<plugin root>"` if `package.json` changed, and
    `node "<plugin root>/codex/setup.mjs" install` if Codex is set up (it is idempotent).
 4. New threads load the new version; ask the user to restart the threads already running.

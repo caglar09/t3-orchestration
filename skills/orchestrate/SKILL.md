@@ -85,9 +85,9 @@ with a stable `clientRequestId` per event.
 - End every final answer with the real state, the evidence and the exact question or next step.
   The plugin notifies the coordinator; do not send a duplicate report.
 - Report bugs found on the way separately instead of widening your scope.
-- When the project has a memory library, read it first as your reminder says, and say which notes
-  you relied on. The memory thread collects durable decisions from your conversation; state
-  decisions and their reasons clearly in your answers.
+- Do not read the memory library yourself: the coordinator puts the notes that apply in your
+  brief. The memory thread collects durable decisions from your conversation; state decisions
+  and their reasons clearly in your answers.
 
 ## Closing
 

@@ -6,8 +6,13 @@ import { memoryItem, withMemoryItem } from "./upgrade-reminders.mjs";
 
 const values = { libraryPath: "/lib", pluginRoot: "/plugin" };
 
-test("the memory item is taken from each template and filled in", async () => {
-  for (const file of ["coordinator.md", "worker.md"]) {
+test("only the coordinator template has the memory item", async () => {
+  const worker = await readFile(new URL("../templates/worker.md", import.meta.url), "utf8");
+  assert.throws(() => memoryItem(worker, values), /no Project memory item/);
+});
+
+test("the memory item is taken from the coordinator template and filled in", async () => {
+  for (const file of ["coordinator.md"]) {
     const item = memoryItem(await readFile(new URL(`../templates/${file}`, import.meta.url), "utf8"), values);
     assert.match(item, /^- Project memory:/);
     assert.match(item, /\/lib\/MEMORY\.md/);
