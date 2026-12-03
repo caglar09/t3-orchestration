@@ -79,7 +79,8 @@ threads, not inside a running thread, and it does not proxy or share credentials
 **Memory.** A memory thread runs on a T3 schedule (every 10 minutes by default). Each pass reads
 the project's changed threads, records sourced notes with `scripts/memory.py` (SQLite, idempotent
 notes, `supersedes` for corrections, revision-checked state) and maintains knowledge pages in a
-library folder. It runs on Claude or Codex and never messages other threads.
+library folder. It runs on Claude or Codex and never messages other threads. The coordinator and
+workers are told in their reminders to read `MEMORY.md` and search the notes before starting a topic.
 
 ## Install
 
@@ -157,6 +158,7 @@ skills/orchestrate/          Coordinator and worker rules
 skills/memory/               Incremental memory pass
 scripts/memory.py            SQLite notes and collection state
 scripts/accounts.mjs         Claude and Codex account usage check and selection
+scripts/upgrade-reminders.mjs Adds new template items (project memory) to existing reminders
 templates/                   Reminders and library templates
 config.example.json          Shape of ~/.t3-orchestration/config.json
 llms.txt                     Summary for AI assistants and search engines

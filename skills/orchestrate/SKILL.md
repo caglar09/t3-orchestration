@@ -35,7 +35,7 @@ substitutes. Never ask the user to confirm a decision they already stated.
    concurrent writes to the same files. Sequence dependencies and deliveries of the same repo.
 3. Create the thread with `t3_thread_launch` in the configured project, so its native first
    message comes from you: that is what makes the plugin treat it as a worker. A thread you only
-   message later stays a manual thread. Give a self-contained brief: source, context, observable
+   message later stays a manual thread. Give a self-contained brief: source, context, the memory notes that apply, observable
    result, files and docs, model and effort, guardrails, expected evidence and delivery boundary.
    Set the model and effort in the launch itself, not only in the brief: `modelSelection` with
    `instanceId`, `model` and `options: [{id: "effort", value}]` (values from
@@ -85,8 +85,9 @@ with a stable `clientRequestId` per event.
 - End every final answer with the real state, the evidence and the exact question or next step.
   The plugin notifies the coordinator; do not send a duplicate report.
 - Report bugs found on the way separately instead of widening your scope.
-- When the project has a memory library, the memory thread collects durable decisions from your
-  conversation; state decisions and their reasons clearly in your answers.
+- When the project has a memory library, read it first as your reminder says, and say which notes
+  you relied on. The memory thread collects durable decisions from your conversation; state
+  decisions and their reasons clearly in your answers.
 
 ## Closing
 
