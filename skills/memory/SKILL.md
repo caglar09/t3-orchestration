@@ -15,10 +15,13 @@ threads and never messages the coordinator. Apart from the library, it edits onl
 the project's documentation and skills (see "Fix stale references"). It changes no code,
 configuration, permissions, global instructions, models or schedules; it runs no tests, builds or deployments, and creates no threads.
 
+`<plugin root>` is the t3-orchestration directory: `${CLAUDE_PLUGIN_ROOT}` in Claude Code, or the
+directory that contains this `skills/memory/SKILL.md` (Codex reads it by path).
+
 All notes and collection state go through the bundled script, with the library path quoted:
 
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/memory.py" --library "<libraryPath>" <command>
+python3 "<plugin root>/scripts/memory.py" --library "<libraryPath>" <command>
 ```
 
 Commands: `record` and `state-put` read one JSON object on stdin; `publish ID`, `show ID`,

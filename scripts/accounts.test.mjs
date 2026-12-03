@@ -3,7 +3,7 @@ import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { readAccounts, recommend, report } from "./accounts.mjs";
+import { codexUsage, DRIVERS, readAccounts, recommend, report } from "./accounts.mjs";
 
 const account = (instanceId, sessionUsed, weeklyUsed) => ({
   instanceId,
@@ -36,4 +36,32 @@ test("accounts are the enabled Claude instances of T3", async () => {
   assert.deepEqual(accounts.map((entry) => entry.instanceId), ["personal", "work"]);
   assert.equal(accounts[0].configDirectory, undefined);
   assert.match(accounts[1].configDirectory, /\/\.claude_work$/);
+});
+
+test("Codex accounts use the shadow home, else the Codex home", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "t3o-"));
+  const settingsPath = join(directory, "settings.json");
+  await writeFile(settingsPath, JSON.stringify({ providerInstances: {
+    codex: { driver: "codex", config: {} },
+    work: { driver: "codex", displayName: "Work", config: { homePath: "~/.codex", shadowHomePath: "~/.codex-t3/work" } },
+    claude: { driver: "claudeAgent", config: {} },
+  } }));
+  const accounts = await readAccounts(settingsPath, DRIVERS.codex);
+  assert.deepEqual(accounts.map((entry) => entry.instanceId), ["codex", "work"]);
+  assert.equal(accounts[0].configDirectory, undefined);
+  assert.equal(accounts[0].binaryPath, "codex");
+  assert.match(accounts[1].configDirectory, /\/\.codex-t3\/work$/);
+});
+
+test("Codex rate limits map to session and weekly windows", () => {
+  const usage = codexUsage({ rateLimits: {
+    primary: { usedPercent: 12, resetsAt: 1764260000, windowDurationMins: 300 },
+    secondary: { usedPercent: 24, resetsAt: 1764850000, windowDurationMins: 10080 },
+  } });
+  assert.equal(usage.session.utilization, 12);
+  assert.equal(usage.weekly.utilization, 24);
+  assert.match(usage.weekly.resets_at, /^2025-/);
+  assert.deepEqual(codexUsage({ rateLimits: { primary: null, secondary: null } }), { session: null, weekly: null });
+  assert.equal(recommend([{ instanceId: "x", ...codexUsage({ rateLimits: { primary: null, secondary: null } }) }]), null);
+  assert.match(report([], null, "Codex accounts:"), /^Codex accounts:/);
 });

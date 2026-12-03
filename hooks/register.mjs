@@ -50,7 +50,7 @@ function resultData(result) {
 }
 
 // An incomplete entry is ignored: an empty coordinator id could match a thread with no sender.
-function isValidProject(project) {
+export function isValidProject(project) {
   return PROJECT_NAME.test(project?.name ?? "") &&
     isNonEmptyString(project.projectId) &&
     isNonEmptyString(project.coordinatorThreadId);
