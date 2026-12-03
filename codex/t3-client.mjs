@@ -100,7 +100,10 @@ export async function withT3({ endpoint, token, fetchImpl = fetch, timeoutMs = 5
 }
 
 export function toolData(result) {
-  if (!result || result.isError) throw new Error("T3 call refused or unavailable.");
+  if (!result || result.isError) {
+    const detail = result?.content?.find((item) => item.type === "text")?.text;
+    throw new Error(`T3 call refused or unavailable${detail ? `: ${detail.slice(0, 300)}` : "."}`);
+  }
   if (result.structuredContent) return result.structuredContent;
   const block = result.content?.find((item) => item.type === "text");
   if (!block) throw new Error("T3 response without data.");
