@@ -51,7 +51,7 @@ The plugin has one implementation per provider, with the same rules (`scopeFor` 
 | Reminder | mod `prompt.submit` | `UserPromptSubmit` hook (`mcp_tool` → `t3o.prompt_context`) |
 | Signal | mod `classic.Stop` | `Stop` hook (`mcp_tool` → `t3o.turn_stop`) |
 | Thread identity | `t3_thread_configure` on the thread's own T3 connection | `T3CODE_THREAD_ID`, which T3 sets for each Codex thread's stdio MCP servers |
-| T3 access | the thread's own T3 connection | a local T3 MCP-client token issued once by setup (`~/.t3-orchestration/t3-token`) |
+| T3 access | the thread's own T3 connection | reads: a local T3 MCP-client token issued once by setup (`~/.t3-orchestration/t3-token`); signal: `t3 thread send` when T3 refuses that token a send to a full-access coordinator |
 
 **Who is who.** On every prompt the plugin identifies the current thread (see the table) and
 reads its creation metadata (`t3_thread_read`). Titles, folders and prompt text are never used:

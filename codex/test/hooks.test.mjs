@@ -26,11 +26,12 @@ async function setup() {
   return home;
 }
 
-function fakeT3(pages, { fail = false } = {}) {
+function fakeT3(pages, { fail = false, refuseSend = false } = {}) {
   const calls = [];
   const connect = async () => async (work) => work(async (tool, args) => {
     calls.push({ tool, args });
     if (fail) throw new Error("refused");
+    if (refuseSend && tool === "t3_thread_send") throw new Error("above this caller's limit");
     if (tool === "t3_thread_read") return pages[args.threadId] ?? { thread: { threadId: "other" } };
     return { delivery: "queued" };
   });
@@ -67,6 +68,23 @@ test("a worker's Stop queues one signal to the coordinator; others send nothing"
   assert.equal(sends[0].args.mode, "queue");
   assert.equal(sends[0].args.clientRequestId, "t3o-signal:worker-1:turn-9");
   assert.match(sends[0].args.message, /\[T3O_SIGNAL_V1\]$/);
+});
+
+test("a send refused for the coordinator's mode falls back to the t3 CLI", async () => {
+  const home = await setup();
+  const t3 = fakeT3({ "worker-1": page("worker-1") }, { refuseSend: true });
+  const fallbacks = [];
+  const logs = [];
+  await turnStop({
+    environment: { T3O_HOME: home, T3CODE_THREAD_ID: "worker-1" },
+    connect: t3.connect,
+    sendFallback: async (threadId, message) => fallbacks.push({ threadId, message }),
+    log: (line) => logs.push(line),
+  });
+  assert.equal(fallbacks.length, 1);
+  assert.equal(fallbacks[0].threadId, coordinatorId);
+  assert.match(fallbacks[0].message, /\[T3O_SIGNAL_V1\]$/);
+  assert.match(logs[0], /using t3 thread send/);
 });
 
 test("an unreachable T3 or missing config fails open", async () => {
