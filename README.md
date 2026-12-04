@@ -138,8 +138,17 @@ with a local MCP-client session that setup issues once with T3's own CLI
 machine. The thread's identity still comes from T3 (`T3CODE_THREAD_ID`), not from the model.
 
 **Does it work with other agents?**
-Workers on another provider get no reminder and no automatic signal; the coordinator pastes the
-worker reminder into their brief and asks them to report with `t3_thread_send`.
+Workers on another provider, such as Antigravity (Gemini) or OpenCode, get no reminder and no
+automatic signal. The coordinator starts their launch message with `worker-manual.md`, a reminder
+that asks them to send their own short report with `t3_thread_send`, ending with
+`[T3O_SIGNAL_V1]`. That depends on the model following it. Projects set up before it existed get
+the file with `node scripts/upgrade-reminders.mjs`.
+
+For Antigravity, `node scripts/antigravity-probe.mjs install` adds a diagnostic to
+`~/.gemini/config/hooks.json`. It sends nothing: it only records in
+`~/.t3-orchestration/antigravity-probe.jsonl` whether agy's `SessionStart` and `Stop` hooks fire
+under T3 and what they receive, to decide whether an automatic signal is possible.
+`status` shows the records and `uninstall` removes it.
 
 **Does it need an API key or send data anywhere?**
 No. Everything uses your existing local logins and T3's local server. Signals contain the
@@ -159,7 +168,8 @@ skills/orchestrate/          Coordinator and worker rules
 skills/memory/               Incremental memory pass
 scripts/memory.py            SQLite notes and collection state
 scripts/accounts.mjs         Claude and Codex account usage check and selection
-scripts/upgrade-reminders.mjs Adds the project-memory item to existing coordinator reminders
+scripts/upgrade-reminders.mjs Brings existing reminders up to the templates (memory item, worker-manual.md)
+scripts/antigravity-probe.mjs Diagnostic: records whether Antigravity's hooks fire under T3
 templates/                   Reminders and library templates
 config.example.json          Shape of ~/.t3-orchestration/config.json
 llms.txt                     Summary for AI assistants and search engines
