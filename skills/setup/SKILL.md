@@ -30,6 +30,7 @@ touch it:
 └── projects/<name>/
     ├── coordinator.md           # injected into the coordinator's prompts
     ├── worker.md                # injected into its workers' prompts
+    ├── worker-manual.md         # pasted by the coordinator into workers on other providers
     └── library/                 # optional long-term memory
 ```
 
@@ -91,11 +92,13 @@ returned `threadId` and `link`. Suggest the user pins it.
 ## 4. Write the files
 
 1. Create `~/.t3-orchestration/projects/<name>/`.
-2. Fill `<plugin root>/templates/coordinator.md` and `worker.md`: replace
+2. Fill `<plugin root>/templates/coordinator.md`, `worker.md` and `worker-manual.md`: replace
    `{{PROJECT_NAME}}`, `{{COORDINATOR_THREAD_ID}}`, `{{PLUGIN_ROOT}}` (the plugin directory),
    `{{LIBRARY_PATH}}` (the absolute library path) and `{{PROJECT_RULES}}` (a short bullet list).
    Without memory, delete the `- Project memory:` item from `coordinator.md` instead.
-   Write them as `coordinator.md` and `worker.md` in that directory.
+   Write them under the same names in that directory. `worker-manual.md` is the reminder the
+   coordinator pastes into workers on other providers (Antigravity, OpenCode), which the plugin
+   cannot reach.
 3. Multiple accounts (optional):
    - Claude: each account is its own T3 Claude instance with its own `homePath` (a separate
      `CLAUDE_CONFIG_DIR`, logged in with `CLAUDE_CONFIG_DIR=<dir> claude auth login`) and the same
@@ -144,6 +147,8 @@ Report what was created, with the exact links, and what remains unverified.
 2. Show `git log` and the diff of `templates/` between the two commits. The user's reminder files
    are theirs: propose the template changes, never overwrite them. For example, a project with a
    library whose `coordinator.md` has no `- Project memory:` item should get it, filled in.
+   `node "<plugin root>/scripts/upgrade-reminders.mjs"` adds the items and files that have a
+   script (the memory item, `worker-manual.md`), backing up each file it changes.
 3. Run `npm install --prefix "<plugin root>"` if `package.json` changed, and
    `node "<plugin root>/codex/setup.mjs" install` if Codex is set up (it is idempotent).
 4. New threads load the new version; ask the user to restart the threads already running.

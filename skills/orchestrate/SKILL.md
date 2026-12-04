@@ -73,10 +73,18 @@ a thread created with `t3_thread_launch`.
 
 ### Workers on another provider
 
-The plugin runs in Claude Code and in Codex (once `codex/setup.mjs install` was run). A worker
-running any other provider gets no reminder and sends no automatic signal. Paste the worker reminder into its brief and ask it to send one 3–5 line
-report to the coordinator with `t3_thread_send` when it is finished, blocked or needs the user,
-with a stable `clientRequestId` per event.
+The plugin runs in Claude Code and in Codex (once `codex/setup.mjs install` was run). A worker on
+any other provider, such as Antigravity (Gemini) or OpenCode, gets no injected reminder and sends
+no automatic signal. For such a worker, put the whole content of
+`~/.t3-orchestration/projects/<name>/worker-manual.md` at the top of the launch message, before
+the brief. Never paste `worker.md` there: it tells the worker that the plugin reports for it, so
+the worker stays silent. If `worker-manual.md` is missing, run
+`node "<plugin root>/scripts/upgrade-reminders.mjs"` once.
+
+That worker sends its own report: a short message ending with `[T3O_SIGNAL_V1]`, like the
+automatic signal. Handle it the same way and read the thread; its summary is not a substitute.
+The report depends on the model following the instruction, so tell the user when you open such a
+worker that its end may not be signalled.
 
 ## Worker
 
