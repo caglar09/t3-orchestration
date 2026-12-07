@@ -137,8 +137,22 @@ with a local MCP-client session that setup issues once with T3's own CLI
 (`t3 auth session issue --subject mcp-client`), stored with mode 0600. It never leaves your
 machine. The thread's identity still comes from T3 (`T3CODE_THREAD_ID`), not from the model.
 
+**Does it work with OpenCode?**
+Yes, with OpenCode V2 (2.x). With T3 Code running, run
+`node ~/t3-orchestration/opencode/setup.mjs install`, then restart T3 Code. It writes a one-line
+loader to `~/.config/opencode/plugins/t3-orchestration.js`, which OpenCode discovers by itself
+(no edit of `opencode.json` or `.jsonc`), and issues the local T3 token if the Codex setup has
+not already. Under T3's OpenCode provider, one shared `opencode serve` runs every thread; the
+plugin finds a session's T3 thread from the per-thread MCP server T3 allows in that session
+(`t3-code-<hash or sanitized thread id>`). Under ACP it reads `T3CODE_THREAD_ID`. It injects the role
+reminder through the `prompt` and `context` session hooks and signals at `experimental.idle`,
+which runs just before a completed turn goes idle (not after an interruption or a failure).
+Subagent sessions get nothing. `~/.t3-orchestration/opencode.log` records whether the plugin
+loaded, which T3 thread each session is, its idle signals and which T3 tools the model sees.
+`experimental.idle` is experimental in OpenCode and may change.
+
 **Does it work with other agents?**
-Workers on another provider, such as Antigravity (Gemini) or OpenCode, get no reminder and no
+Workers on another provider, such as Antigravity (Gemini), get no reminder and no
 automatic signal. The coordinator starts their launch message with `worker-manual.md`, a reminder
 that asks them to send their own short report with `t3_thread_send`, ending with
 `[T3O_SIGNAL_V1]`. That depends on the model following it. Projects set up before it existed get
@@ -163,6 +177,8 @@ codex/server.mjs             Codex `t3o` stdio MCP server (hook endpoints)
 codex/hooks.mjs              Codex role detection and end-of-turn signal (same rules as the mod)
 codex/t3-client.mjs          Minimal client for T3's local MCP endpoint
 codex/setup.mjs              Codex install / status / uninstall
+opencode/plugin.mjs          OpenCode V2 plugin: reminder and end-of-turn signal (reuses codex/hooks.mjs)
+opencode/setup.mjs           OpenCode install / status / uninstall (plugins/ loader + T3 token)
 skills/setup/                Install, add a project, update, uninstall (Claude or Codex)
 skills/orchestrate/          Coordinator and worker rules
 skills/memory/               Incremental memory pass
@@ -206,7 +222,7 @@ llms.txt                     Summary for AI assistants and search engines
 
 ```bash
 npm install
-node --test hooks/*.test.mjs scripts/*.test.mjs codex/test/*.test.mjs
+node --test hooks/*.test.mjs scripts/*.test.mjs codex/test/*.test.mjs opencode/test/*.test.mjs
 python3 scripts/test_memory.py
 claude plugin validate .
 ```

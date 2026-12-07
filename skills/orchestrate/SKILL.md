@@ -73,8 +73,9 @@ a thread created with `t3_thread_launch`.
 
 ### Workers on another provider
 
-The plugin runs in Claude Code and in Codex (once `codex/setup.mjs install` was run). A worker on
-any other provider, such as Antigravity (Gemini) or OpenCode, gets no injected reminder and sends
+The plugin runs in Claude Code, in Codex (once `codex/setup.mjs install` was run) and in OpenCode
+(once `opencode/setup.mjs install` was run). A worker on any other provider, such as Antigravity
+(Gemini), gets no injected reminder and sends
 no automatic signal. For such a worker, put the whole content of
 `~/.t3-orchestration/projects/<name>/worker-manual.md` at the top of the launch message, before
 the brief. Never paste `worker.md` there: it tells the worker that the plugin reports for it, so

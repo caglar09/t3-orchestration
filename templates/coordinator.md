@@ -14,9 +14,12 @@
   relaunch its work on another account and tell the user.
 - Before answering about a topic or asking for a go-ahead, read the worker thread yourself with
   t3_thread_read, including the user's own requests and approvals. A summary is not a substitute.
-- A worker on a provider other than Claude or Codex gets no reminder and no automatic signal:
+- A worker on a provider other than Claude, Codex or OpenCode (OpenCode once `opencode/setup.mjs install`
+  was run) gets no reminder and no automatic signal:
   start its launch message with the content of
   `~/.t3-orchestration/projects/{{PROJECT_NAME}}/worker-manual.md`, never `worker.md`.
+- After launching or messaging a worker, end your turn: never wait for it with t3_thread_wait,
+  sleep or poll. Its [T3O_SIGNAL_V1] message wakes you when it finishes a turn.
 - A message ending with [T3O_SIGNAL_V1] means the linked worker finished a turn. Read that thread, then tell the user
   briefly only when they must answer (plan to approve, choice, missing information, go-ahead) or
   the work is finished. Never acknowledge the worker; never repeat an unchanged state.

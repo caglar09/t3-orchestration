@@ -97,8 +97,8 @@ returned `threadId` and `link`. Suggest the user pins it.
    `{{LIBRARY_PATH}}` (the absolute library path) and `{{PROJECT_RULES}}` (a short bullet list).
    Without memory, delete the `- Project memory:` item from `coordinator.md` instead.
    Write them under the same names in that directory. `worker-manual.md` is the reminder the
-   coordinator pastes into workers on other providers (Antigravity, OpenCode), which the plugin
-   cannot reach.
+   coordinator pastes into workers on other providers (such as Antigravity), which the plugin
+   cannot reach. OpenCode is covered once `node <plugin root>/opencode/setup.mjs install` was run and T3 restarted.
 3. Multiple accounts (optional):
    - Claude: each account is its own T3 Claude instance with its own `homePath` (a separate
      `CLAUDE_CONFIG_DIR`, logged in with `CLAUDE_CONFIG_DIR=<dir> claude auth login`) and the same

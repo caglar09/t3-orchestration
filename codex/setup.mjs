@@ -148,7 +148,7 @@ async function configureHome(home, install) {
   }
 }
 
-async function issueToken() {
+export async function issueToken() {
   const base = ["auth", "session", "issue", "--subject", "mcp-client",
     "--scope", "orchestration:read", "--scope", "orchestration:operate",
     "--label", "t3-orchestration hooks", "--token-only"];
