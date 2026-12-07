@@ -137,8 +137,19 @@ with a local MCP-client session that setup issues once with T3's own CLI
 (`t3 auth session issue --subject mcp-client`), stored with mode 0600. It never leaves your
 machine. The thread's identity still comes from T3 (`T3CODE_THREAD_ID`), not from the model.
 
+**Does it work with OpenCode?**
+Yes, with OpenCode V2 (2.x). Run `node ~/t3-orchestration/opencode/setup.mjs install`: it adds
+`opencode/plugin.mjs` to the `plugins` list of `~/.config/opencode/opencode.json`, then restart
+OpenCode threads in T3. The plugin reads `T3CODE_THREAD_ID` and the thread's own T3 connection,
+which T3 sets for each `opencode acp` process, injects the role reminder through the `prompt` and
+`context` session hooks, and signals at `experimental.idle`, which runs just before a completed
+turn goes idle (not after an interruption or a failure). Subagent sessions get nothing.
+`~/.t3-orchestration/opencode.log` records whether the plugin loaded, its idle signals and which
+T3 tools the model sees (`t3_thread_launch` and the others, needed for an OpenCode coordinator).
+`experimental.idle` is experimental in OpenCode and may change.
+
 **Does it work with other agents?**
-Workers on another provider, such as Antigravity (Gemini) or OpenCode, get no reminder and no
+Workers on another provider, such as Antigravity (Gemini), get no reminder and no
 automatic signal. The coordinator starts their launch message with `worker-manual.md`, a reminder
 that asks them to send their own short report with `t3_thread_send`, ending with
 `[T3O_SIGNAL_V1]`. That depends on the model following it. Projects set up before it existed get
@@ -163,6 +174,8 @@ codex/server.mjs             Codex `t3o` stdio MCP server (hook endpoints)
 codex/hooks.mjs              Codex role detection and end-of-turn signal (same rules as the mod)
 codex/t3-client.mjs          Minimal client for T3's local MCP endpoint
 codex/setup.mjs              Codex install / status / uninstall
+opencode/plugin.mjs          OpenCode V2 plugin: reminder and end-of-turn signal (reuses codex/hooks.mjs)
+opencode/setup.mjs           OpenCode install / status / uninstall
 skills/setup/                Install, add a project, update, uninstall (Claude or Codex)
 skills/orchestrate/          Coordinator and worker rules
 skills/memory/               Incremental memory pass
@@ -206,7 +219,7 @@ llms.txt                     Summary for AI assistants and search engines
 
 ```bash
 npm install
-node --test hooks/*.test.mjs scripts/*.test.mjs codex/test/*.test.mjs
+node --test hooks/*.test.mjs scripts/*.test.mjs codex/test/*.test.mjs opencode/test/*.test.mjs
 python3 scripts/test_memory.py
 claude plugin validate .
 ```
