@@ -40,6 +40,19 @@ export function roleOf(reminder) {
   return null;
 }
 
+/** A short, secret-free summary of a session for the log. */
+function describe(session) {
+  const info = session?.data ?? session;
+  if (!info || typeof info !== "object") return "session.get returned nothing";
+  const rules = Array.isArray(info.permissions) ? info.permissions : [];
+  return JSON.stringify({
+    keys: Object.keys(info).slice(0, 20),
+    title: typeof info.title === "string" ? info.title.slice(0, 60) : undefined,
+    parentID: info.parentID,
+    rules: rules.slice(0, 12).map((rule) => `${rule?.action}:${rule?.effect}`),
+  });
+}
+
 export const threadHash = (threadId) => createHash("sha256").update(threadId).digest("hex").slice(0, 16);
 
 /** The hash of the thread's T3 MCP server, from the session's permission rules. */
@@ -127,7 +140,7 @@ export function createPlugin({ environment = process.env, connect = connectFor, 
       const hash = hashFromSession(session);
       if (!hash) {
         // T3 may write the session's permissions after creating it: look again at the next hook.
-        if (!state.noHashLogged) log(`session ${sessionID} has no T3 MCP permission yet (not a T3 thread, or not set up yet)`);
+        if (!state.noHashLogged) log(`session ${sessionID} has no T3 MCP permission yet (not a T3 thread, or not set up yet): ${describe(session)}`);
         state.noHashLogged = true;
         return state;
       }
@@ -197,7 +210,10 @@ export function createPlugin({ environment = process.env, connect = connectFor, 
       await ctx.session.hook("experimental.idle", async (event) => {
         try {
           const state = await sessionState(ctx, event.sessionID);
-          if (!state.threadId) return;
+          if (!state.threadId) {
+            if (state.threadId === undefined) log(`idle: session ${event.sessionID} still not matched to a T3 thread`);
+            return;
+          }
           // The hook runs again when the session's own subagent finishes; signal then.
           const waiting = (event.background ?? []).some((work) => work?.kind === "subagent" && work?.sessionID === event.sessionID);
           if (waiting) return;
