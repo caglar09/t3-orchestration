@@ -1,6 +1,6 @@
 # t3-orchestration
 
-> Open-source (MIT) multi-agent orchestration for Claude Code and Codex threads inside T3 Code. A coordinator thread supervises isolated worker threads per topic and optional sourced long-term memory; any role can run on Claude or Codex. No API key, no extra server.
+> Open-source (MIT) multi-agent orchestration for Claude Code, Codex and OpenCode threads inside T3 Code. A coordinator thread supervises isolated worker threads per topic and optional sourced long-term memory; any role can run on Claude, Codex or OpenCode. No API key, no extra server.
 
 Repositories:
 - Upstream: https://github.com/sanztheo/t3-orchestration
@@ -8,7 +8,7 @@ Repositories:
 
 ## What it does
 
-- Coordinator / worker multi-agent workflow inside T3 Code (https://github.com/pingdotgg/t3code), with Claude or Codex in any role.
+- Coordinator / worker multi-agent workflow inside T3 Code (https://github.com/pingdotgg/t3code), with Claude, Codex or OpenCode in any role.
 - Role detection from T3's native thread metadata: a worker is a thread whose first message was sent by the coordinator through MCP. Manual threads are never affected.
 - Claude: reminder injection through the Claude Code mods `prompt.submit` event; end-of-turn signal through `classic.Stop` and T3's `t3_thread_send`.
 - Codex: a `t3o` stdio MCP server (`codex/server.mjs`) and two `mcp_tool` hooks (`UserPromptSubmit` → `prompt_context`, `Stop` → `turn_stop`). The thread is identified by `T3CODE_THREAD_ID`, which T3 sets for each Codex thread's stdio MCP servers; T3 is read with a local `mcp-client` token issued by `t3 auth session issue`.

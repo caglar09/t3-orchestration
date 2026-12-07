@@ -1,28 +1,31 @@
-# t3-orchestration — multi-agent orchestration for Claude Code and Codex in T3 Code
+# t3-orchestration — multi-agent orchestration for Claude Code, Codex and OpenCode in T3 Code
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 ![Claude Code plugin](https://img.shields.io/badge/Claude%20Code-plugin%20%2B%20mod-d97757)
 ![Codex](https://img.shields.io/badge/Codex-MCP%20hooks-10a37f)
+![OpenCode](https://img.shields.io/badge/OpenCode-V2%20plugin-555555)
 ![T3 Code](https://img.shields.io/badge/T3%20Code-orchestration-black)
 
 **Run a whole project from one chat.**
 
 t3-orchestration turns [T3 Code](https://github.com/pingdotgg/t3code) into a multi-agent
-workspace for [Claude Code](https://code.claude.com) and [Codex](https://github.com/openai/codex):
+workspace for [Claude Code](https://code.claude.com), [Codex](https://github.com/openai/codex) and
+[OpenCode](https://opencode.ai):
 a **coordinator** thread opens one **worker** thread per topic, every worker **reports back
 automatically** when its turn ends, and an optional **memory** thread keeps the project's
-long-term knowledge with sources. Any of these threads can run on Claude or on Codex.
+long-term knowledge with sources. Coordinator and workers can run on Claude, Codex or OpenCode, so
+any model OpenCode offers can take a topic.
 
 You talk to the coordinator. It briefs the workers, reads their conversations, and only interrupts
 you when you must answer: a plan to approve, a choice, a go-ahead, or finished work.
 
 - 🧭 **Coordinator / worker pattern** for parallel AI coding agents, one topic per thread.
-- 🔀 **Claude or Codex, in any role**: a Claude coordinator can run Codex workers and the reverse.
+- 🔀 **Claude, Codex or OpenCode, in any role**: a Claude coordinator can run Codex and OpenCode workers, an OpenCode coordinator can run Claude workers, and so on. Each launch picks its provider and model.
 - 🔔 **Automatic end-of-turn notifications** from workers to the coordinator, no polling, no loops.
 - 🎯 **Precise role detection** from T3's own thread metadata. Threads you open yourself are never touched.
 - 🧠 **Long-term memory**: a scheduled memory thread records sourced notes in SQLite and maintains knowledge pages.
 - 👥 **Several accounts**: before opening a worker, the coordinator checks each Claude or Codex account's session and weekly usage and picks the one to drain first.
-- ⚙️ **One-command setup**: `/t3-orchestration:setup` for Claude, `node codex/setup.mjs install` for Codex.
+- ⚙️ **One-command setup**: `/t3-orchestration:setup` for Claude, `node codex/setup.mjs install` for Codex, `node opencode/setup.mjs install` for OpenCode.
 - 🔒 **No API key, no telemetry**: everything uses your existing local logins and T3's local server.
 
 ## How it works
@@ -32,26 +35,37 @@ Three actors, and only one of them makes a judgement:
 | Who | What it is | What it does |
 | :- | :- | :- |
 | The plugin | scripts, no AI | Recognises the coordinator and its workers, injects the right reminder into each prompt, and signals the coordinator when a worker finishes answering |
-| A worker | a Claude or Codex thread | Does its brief and ends each answer with the real state and the exact question for you |
-| The coordinator | a Claude or Codex thread | Reads the worker thread on each signal and decides whether you need to hear about it |
+| A worker | a Claude, Codex or OpenCode thread | Does its brief and ends each answer with the real state and the exact question for you |
+| The coordinator | a Claude, Codex or OpenCode thread | Reads the worker thread on each signal and decides whether you need to hear about it |
 
 ```text
- you ──► Coordinator ──t3_thread_launch──► Worker A (Claude) ─┐
-              ▲                            Worker B (Codex)  ─┤  end of turn
-              └──────── [T3O_SIGNAL_V1] ◄─────────────────────┘  (queued, deduplicated)
+ you ──► Coordinator ──t3_thread_launch──► Worker A (Claude)   ─┐
+              ▲                            Worker B (Codex)    ─┤  end of turn
+              │                            Worker C (OpenCode) ─┤
+              └──────── [T3O_SIGNAL_V1] ◄───────────────────────┘  (queued, deduplicated)
  Memory thread ──every 10 min──► reads threads ──► notes + knowledge pages
 ```
 
 The plugin has one implementation per provider, with the same rules (`scopeFor` in
 `hooks/register.mjs` is shared):
 
-| | Claude Code | Codex |
-| :- | :- | :- |
-| Loaded by | `--plugin-dir` in the T3 Claude instance | `codex/setup.mjs install`: `t3o` MCP server + hooks in each Codex home |
-| Reminder | mod `prompt.submit` | `UserPromptSubmit` hook (`mcp_tool` → `t3o.prompt_context`) |
-| Signal | mod `classic.Stop` | `Stop` hook (`mcp_tool` → `t3o.turn_stop`) |
-| Thread identity | `t3_thread_configure` on the thread's own T3 connection | `T3CODE_THREAD_ID`, which T3 sets for each Codex thread's stdio MCP servers |
-| T3 access | the thread's own T3 connection | reads: a local T3 MCP-client token issued once by setup (`~/.t3-orchestration/t3-token`); signal: `t3 thread send` when T3 refuses that token a send to a full-access coordinator |
+| | Claude Code | Codex | OpenCode (V2) |
+| :- | :- | :- | :- |
+| Loaded by | `--plugin-dir` in the T3 Claude instance | `codex/setup.mjs install`: `t3o` MCP server + hooks in each Codex home | `opencode/setup.mjs install`: a loader in `~/.config/opencode/plugins/` |
+| Reminder | mod `prompt.submit` | `UserPromptSubmit` hook (`mcp_tool` → `t3o.prompt_context`) | session hooks `prompt` + `context` |
+| Signal | mod `classic.Stop` | `Stop` hook (`mcp_tool` → `t3o.turn_stop`) | session hook `experimental.idle` |
+| Thread identity | `t3_thread_configure` on the thread's own T3 connection | `T3CODE_THREAD_ID`, which T3 sets for each Codex thread's stdio MCP servers | the `t3-code-…` MCP server T3 allows in each thread's OpenCode session (`T3CODE_THREAD_ID` under ACP) |
+| T3 access | the thread's own T3 connection | reads: a local T3 MCP-client token issued once by setup (`~/.t3-orchestration/t3-token`); signal: `t3 thread send` when T3 refuses that token a send to a full-access coordinator | the same token and fallback as Codex |
+| Coordinator guard | none needed | none needed | refuses `t3_thread_wait` in the coordinator, which must end its turn and wait for the signal |
+
+**Provider support at a glance**
+
+| Provider | Coordinator | Worker | Reminder | Automatic signal | Memory thread | Account selection |
+| :- | :- | :- | :- | :- | :- | :- |
+| Claude Code | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Codex | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| OpenCode V2 | ✅ | ✅ | ✅ | ✅ | not tested | — |
+| Other (Antigravity, …) | — | ✅ manual | pasted into the brief | the worker reports itself | — | — |
 
 **Who is who.** On every prompt the plugin identifies the current thread (see the table) and
 reads its creation metadata (`t3_thread_read`). Titles, folders and prompt text are never used:
@@ -62,7 +76,7 @@ reads its creation metadata (`t3_thread_read`). Titles, folders and prompt text 
 - **Everything else** gets nothing: threads you create yourself, other projects, subagents,
   archived threads, the memory thread and the setup thread.
 
-**End of turn.** When a worker finishes answering (the `Stop` event, in Claude Code and Codex alike), the plugin queues
+**End of turn.** When a worker finishes answering (the `Stop` event in Claude Code and Codex, `experimental.idle` in OpenCode), the plugin queues
 one short `[T3O_SIGNAL_V1]` line to the coordinator with the worker's title and link, never its answer. It has
 to happen at `Stop`: by `turn.complete`, T3 has closed the run and refuses the call
 (`parent_not_active`). Interrupted turns, subagents and the coordinator itself send nothing, so
@@ -87,7 +101,7 @@ notes that apply to the worker; workers never read the library themselves.
 
 Requirements: T3 Code with its built-in `t3-code` MCP server, Node.js 22+, Python 3.9+ for memory.
 For Claude: Claude Code with mods (tested on 2.1.312). For Codex: a Codex build with `mcp_tool`
-hooks and T3's `t3` CLI on the PATH.
+hooks and T3's `t3` CLI on the PATH. For OpenCode: OpenCode V2 (tested on 2.4.5) and T3's `t3` CLI.
 
 1. Clone the repository:
 
@@ -106,11 +120,23 @@ hooks and T3's `t3` CLI on the PATH.
      ```
 
      then trust the two `t3o` hooks once in Codex (Settings > Hooks, or `/hooks`).
+   - **OpenCode:** with T3 Code running, run
+
+     ```bash
+     node ~/t3-orchestration/opencode/setup.mjs install
+     node ~/t3-orchestration/opencode/setup.mjs status
+     ```
+
+     then restart T3 Code so its OpenCode server loads the plugin. Setup writes
+     `~/.config/opencode/plugins/t3-orchestration.js` (your `opencode.json`/`.jsonc` is not touched)
+     and issues the T3 token if the Codex setup has not. `~/.t3-orchestration/opencode.log` shows
+     whether the plugin loaded, which T3 thread each session is and each signal.
 3. Open a new Claude or Codex thread in your project and run setup: `/t3-orchestration:setup` in
    Claude, or ask either one *"Read ~/t3-orchestration/skills/setup/SKILL.md and follow it"*. It
    asks for a project name, the project's rules, the coordinator's provider and whether to enable
    memory, then creates the coordinator, the reminders, the config and the memory thread with its
-   schedule.
+   schedule. To run the coordinator on OpenCode, switch its thread to an OpenCode model in T3
+   afterwards; the plugin recognises it by thread id.
 
 Your configuration lives in `~/.t3-orchestration/`, outside the repository. To update, run setup
 again and ask for an update: it pulls the repository and shows you template changes instead of
@@ -120,12 +146,12 @@ overwriting your reminders. To add another project, run setup again in it.
 
 **What is t3-orchestration?**
 A free, open-source (MIT) orchestration plugin for multi-agent coordinator/worker workflows and
-sourced long-term memory, for Claude Code and Codex threads inside T3 Code.
+sourced long-term memory, for Claude Code, Codex and OpenCode threads inside T3 Code.
 
 **How do workers notify the coordinator?**
 At the end of each completed worker turn (`Stop`), the plugin sends one queued message to the
 coordinator through T3's `t3_thread_send`: a Claude Code mod for Claude workers, a Codex
-`mcp_tool` hook for Codex workers. The coordinator then reads the worker's conversation itself.
+`mcp_tool` hook for Codex workers, an OpenCode plugin for OpenCode workers. The coordinator then reads the worker's conversation itself.
 
 **Will it touch threads I create myself?**
 No. A thread only becomes a worker when its very first message was sent by the coordinator
