@@ -4,7 +4,8 @@
  *
  * T3 runs OpenCode in one of two ways, and the plugin finds the T3 thread of a session in each:
  * - T3's OpenCode provider: one shared `opencode serve` process for every thread. T3 registers
- *   one MCP server per thread, named `t3-code-<first 16 hex of sha256(threadId)>`, and allows it
+ *   one MCP server per thread, named `t3-code-<key>` (key: first 16 hex of sha256(threadId), or the
+ *   sanitized thread id), and allows it
  *   in that session's permissions. The plugin reads the name from the session and finds the
  *   thread among the configured projects' threads by the same hash.
  * - OpenCode through ACP: one `opencode acp` process per thread, with `T3CODE_THREAD_ID` set.
@@ -26,7 +27,9 @@ import { configDirectory, defaultConnect, promptContext, turnStop } from "../cod
 import { withT3 } from "../codex/t3-client.mjs";
 
 const PLUGIN_ID = "t3-orchestration";
-const SERVER_NAME = /^t3-code-([0-9a-f]{16})_/;
+// `t3-code-<key>_*`: the key is the first 16 hex of sha256(threadId), or in other T3 builds the
+// thread id itself with characters outside [A-Za-z0-9-] replaced by "_" (`mcp:<uuid>` → `mcp_<uuid>`).
+const SERVER_RULE = /^t3-code-([A-Za-z0-9_-]+)_\*$/;
 const LIST_PAGES = 5;
 const WAIT_TOOL = /t3_thread_wait$/;
 export const WAIT_REFUSAL =
@@ -54,12 +57,16 @@ function describe(session) {
 }
 
 export const threadHash = (threadId) => createHash("sha256").update(threadId).digest("hex").slice(0, 16);
+const sanitized = (threadId) => threadId.replace(/[^A-Za-z0-9-]/g, "_");
+
+/** Whether `key`, from a `t3-code-<key>` server name, names this thread. */
+export const keyMatches = (key, threadId) => key === threadHash(threadId) || key === sanitized(threadId);
 
 /** The hash of the thread's T3 MCP server, from the session's permission rules. */
 export function hashFromSession(session) {
   const rules = session?.permissions ?? session?.data?.permissions ?? [];
   for (const rule of Array.isArray(rules) ? rules : []) {
-    const match = typeof rule?.action === "string" && rule.effect !== "deny" ? SERVER_NAME.exec(rule.action) : null;
+    const match = typeof rule?.action === "string" && rule.effect === "allow" ? SERVER_RULE.exec(rule.action) : null;
     if (match) return match[1];
   }
   return null;
@@ -89,7 +96,7 @@ async function readProjects(environment) {
 export async function threadForHash(hash, { environment, connect }) {
   const projects = await readProjects(environment);
   for (const project of projects) {
-    if (threadHash(project.coordinatorThreadId) === hash) return project.coordinatorThreadId;
+    if (keyMatches(hash, project.coordinatorThreadId)) return project.coordinatorThreadId;
   }
   if (projects.length === 0) return null;
   const session = await connect(environment);
@@ -98,7 +105,7 @@ export async function threadForHash(hash, { environment, connect }) {
       let cursor;
       for (let page = 0; page < LIST_PAGES; page += 1) {
         const result = await call("t3_thread_list", { projectId: project.projectId, limit: 100, ...(cursor === undefined ? {} : { cursor }) });
-        const found = (result?.threads ?? []).find((thread) => threadHash(thread.threadId) === hash);
+        const found = (result?.threads ?? []).find((thread) => keyMatches(hash, thread.threadId));
         if (found) return found.threadId;
         if (result?.nextCursor == null) break;
         cursor = result.nextCursor;

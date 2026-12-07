@@ -144,7 +144,7 @@ loader to `~/.config/opencode/plugins/t3-orchestration.js`, which OpenCode disco
 (no edit of `opencode.json` or `.jsonc`), and issues the local T3 token if the Codex setup has
 not already. Under T3's OpenCode provider, one shared `opencode serve` runs every thread; the
 plugin finds a session's T3 thread from the per-thread MCP server T3 allows in that session
-(`t3-code-<hash of the thread id>`). Under ACP it reads `T3CODE_THREAD_ID`. It injects the role
+(`t3-code-<hash or sanitized thread id>`). Under ACP it reads `T3CODE_THREAD_ID`. It injects the role
 reminder through the `prompt` and `context` session hooks and signals at `experimental.idle`,
 which runs just before a completed turn goes idle (not after an interruption or a failure).
 Subagent sessions get nothing. `~/.t3-orchestration/opencode.log` records whether the plugin

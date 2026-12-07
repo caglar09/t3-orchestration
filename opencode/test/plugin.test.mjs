@@ -91,6 +91,14 @@ test("a session that is not a T3 thread gets nothing", async () => {
   assert.deepEqual(signals, []);
 });
 
+test("a server named after the sanitized thread id matches too", async () => {
+  const permissions = [{ action: "*", resource: "*", effect: "allow" }, { action: "t3-code-*", resource: "*", effect: "deny" }, { action: "t3-code-mcp_b5ffd58c-5ea9_*", resource: "*", effect: "allow" }];
+  const { hooks, signals } = await harness({ threadId: "", permissions, threads: ["mcp:other", "mcp:b5ffd58c-5ea9"] });
+  await hooks.prompt({ sessionID: "ses_1", messageID: "msg_1" });
+  await hooks["experimental.idle"]({ sessionID: "ses_1", background: [] });
+  assert.deepEqual(signals, ["ses_1:msg_1"]);
+});
+
 test("the server hash comes from an allow rule only", () => {
   const hash = threadHash("t");
   assert.equal(hashFromSession({ permissions: [{ action: `t3-code-${hash}_*`, effect: "deny" }] }), null);
