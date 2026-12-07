@@ -28,6 +28,9 @@ async function harness({ parentID, threadId = "worker-1", reminder = "[T3O_WORKE
       get: async () => ({ id: "ses_1", parentID, permissions }),
       hook: async (name, callback) => { hooks[name] = callback; },
     },
+    tool: {
+      hook: async (name, callback) => { hooks[`tool.${name}`] = callback; },
+    },
   };
   await plugin.setup(ctx);
   return { home, hooks, signals, contexts };
@@ -35,7 +38,7 @@ async function harness({ parentID, threadId = "worker-1", reminder = "[T3O_WORKE
 
 test("a root session gets the reminder and signals once per turn", async () => {
   const { hooks, signals } = await harness();
-  await hooks.prompt({ sessionID: "ses_1" });
+  await hooks.prompt({ sessionID: "ses_1", messageID: "msg_1" });
   const request = { sessionID: "ses_1", system: [], tools: { t3_thread_launch: {}, read: {} } };
   hooks.context(request);
   hooks.context(request);
@@ -44,12 +47,27 @@ test("a root session gets the reminder and signals once per turn", async () => {
   await hooks["experimental.idle"]({ sessionID: "ses_1", background: [{ kind: "subagent", sessionID: "ses_1" }] });
   assert.deepEqual(signals, []);
   await hooks["experimental.idle"]({ sessionID: "ses_1", background: [] });
-  assert.deepEqual(signals, ["ses_1:1"]);
+  assert.deepEqual(signals, ["ses_1:msg_1"]);
+});
+
+test("a coordinator session cannot wait for workers and sends no signal", async () => {
+  const { hooks, signals } = await harness({ reminder: "[T3O_COORDINATOR_V1] coordinator" });
+  await hooks.prompt({ sessionID: "ses_1", messageID: "msg_1" });
+  await assert.rejects(() => hooks["tool.execute.before"]({ sessionID: "ses_1", tool: "t3-code-2e80b59182ef7021_t3_thread_wait" }), /does not wait/);
+  await assert.doesNotReject(() => hooks["tool.execute.before"]({ sessionID: "ses_1", tool: "t3-code-2e80b59182ef7021_t3_thread_send" }));
+  await hooks["experimental.idle"]({ sessionID: "ses_1", background: [] });
+  assert.deepEqual(signals, []);
+});
+
+test("a worker may wait", async () => {
+  const { hooks } = await harness();
+  await hooks.prompt({ sessionID: "ses_1", messageID: "msg_1" });
+  await assert.doesNotReject(() => hooks["tool.execute.before"]({ sessionID: "ses_1", tool: "x_t3_thread_wait" }));
 });
 
 test("a subagent session gets nothing", async () => {
   const { hooks, signals } = await harness({ parentID: "ses_0" });
-  await hooks.prompt({ sessionID: "ses_1" });
+  await hooks.prompt({ sessionID: "ses_1", messageID: "msg_1" });
   const request = { sessionID: "ses_1", system: [], tools: {} };
   hooks.context(request);
   await hooks["experimental.idle"]({ sessionID: "ses_1", background: [] });
@@ -60,15 +78,15 @@ test("a subagent session gets nothing", async () => {
 test("on T3's shared server, the thread is found by its MCP server hash", async () => {
   const permissions = [{ action: "*", resource: "*", effect: "ask" }, { action: `t3-code-${threadHash("worker-9")}_*`, resource: "*", effect: "allow" }];
   const { hooks, signals, contexts } = await harness({ threadId: "", permissions, threads: ["other", "worker-9"] });
-  await hooks.prompt({ sessionID: "ses_1" });
+  await hooks.prompt({ sessionID: "ses_1", messageID: "msg_1" });
   await hooks["experimental.idle"]({ sessionID: "ses_1", background: [] });
   assert.deepEqual(contexts, ["worker-9"]);
-  assert.deepEqual(signals, ["ses_1:1"]);
+  assert.deepEqual(signals, ["ses_1:msg_1"]);
 });
 
 test("a session that is not a T3 thread gets nothing", async () => {
   const { hooks, signals } = await harness({ threadId: "", permissions: [] });
-  await hooks.prompt({ sessionID: "ses_1" });
+  await hooks.prompt({ sessionID: "ses_1", messageID: "msg_1" });
   await hooks["experimental.idle"]({ sessionID: "ses_1", background: [] });
   assert.deepEqual(signals, []);
 });

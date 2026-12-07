@@ -28,6 +28,17 @@ import { withT3 } from "../codex/t3-client.mjs";
 const PLUGIN_ID = "t3-orchestration";
 const SERVER_NAME = /^t3-code-([0-9a-f]{16})_/;
 const LIST_PAGES = 5;
+const WAIT_TOOL = /t3_thread_wait$/;
+export const WAIT_REFUSAL =
+  "t3-orchestration: a coordinator does not wait for workers. End your turn now; the worker's [T3O_SIGNAL_V1] message wakes you when it finishes a turn.";
+
+/** The role a reminder is for, from the marker on its first line. */
+export function roleOf(reminder) {
+  if (typeof reminder !== "string") return null;
+  if (reminder.includes("[T3O_COORDINATOR_V1]")) return "coordinator";
+  if (reminder.includes("[T3O_WORKER_V1]")) return "worker";
+  return null;
+}
 
 export const threadHash = (threadId) => createHash("sha256").update(threadId).digest("hex").slice(0, 16);
 
@@ -89,16 +100,17 @@ export function createPlugin({ environment = process.env, connect = connectFor, 
   const log = (line) => appendFile(logPath, `${now().toISOString()} ${line}\n`).catch(() => {});
   const processThread = environment.T3CODE_THREAD_ID?.trim() || null;
 
-  // sessionID → { threadId, reminder, turn }. `threadId` is null for a session that is not a
-  // T3 thread's own (a subagent, or OpenCode used outside T3). `turn` counts user prompts, so
-  // every idle of one turn (it runs again when a subagent of the session finishes) shares one id.
+  // sessionID → { threadId, reminder, role, turn }. `threadId` is null for a session that is not
+  // a T3 thread's own (a subagent, or OpenCode used outside T3). `turn` is the id of the last user
+  // message, so every idle of one turn (it runs again when a subagent of the session finishes)
+  // shares one request id, and a restarted OpenCode never reuses one that T3 already deduplicated.
   const sessions = new Map();
   const loggedTools = new Set();
 
   async function sessionState(ctx, sessionID) {
     const known = sessions.get(sessionID);
     if (known && known.threadId !== undefined) return known;
-    const state = known ?? { threadId: undefined, reminder: null, turn: 0 };
+    const state = known ?? { threadId: undefined, reminder: null, role: null, turn: null };
     sessions.set(sessionID, state);
     let session = null;
     try {
@@ -143,13 +155,24 @@ export function createPlugin({ environment = process.env, connect = connectFor, 
         try {
           const state = await sessionState(ctx, event.sessionID);
           if (!state.threadId) return;
-          state.turn += 1;
+          const first = state.turn === null;
+          state.turn = event.messageID ?? `${Date.now()}`;
           const output = await context({ environment: forThread(state.threadId), connect });
           state.reminder = output?.hookSpecificOutput?.additionalContext ?? null;
-          if (state.turn === 1) log(`reminder for ${state.threadId}: ${state.reminder ? "injected" : "none (not a coordinator or worker)"}`);
+          state.role = roleOf(state.reminder);
+          if (first) log(`reminder for ${state.threadId}: ${state.role ?? "none (not a coordinator or worker)"}`);
         } catch (error) {
           log(`prompt hook failed: ${error?.message ?? error}`);
         }
+      });
+
+      // A coordinator that waits for its worker holds its own turn until the worker ends, and
+      // models do it despite the reminder. Refuse the call; the worker's signal wakes it instead.
+      await ctx.tool.hook("execute.before", async (event) => {
+        if (!WAIT_TOOL.test(String(event?.tool ?? ""))) return;
+        if (sessions.get(event.sessionID)?.role !== "coordinator") return;
+        log(`refused ${event.tool} in coordinator session ${event.sessionID}`);
+        throw new Error(WAIT_REFUSAL);
       });
 
       await ctx.session.hook("context", (event) => {
@@ -178,7 +201,10 @@ export function createPlugin({ environment = process.env, connect = connectFor, 
           // The hook runs again when the session's own subagent finishes; signal then.
           const waiting = (event.background ?? []).some((work) => work?.kind === "subagent" && work?.sessionID === event.sessionID);
           if (waiting) return;
-          log(`idle: thread ${state.threadId} turn ${state.turn}`);
+          // turnStop checks the role itself; a known coordinator needs no T3 call.
+          if (state.role === "coordinator") return;
+          state.turn ??= `${Date.now()}`;
+          log(`idle: thread ${state.threadId} message ${state.turn}: signalling if it is a worker`);
           await signal({ environment: forThread(state.threadId), connect, turnId: `${event.sessionID}:${state.turn}`, log });
         } catch (error) {
           log(`idle hook failed: ${error?.message ?? error}`);
