@@ -3,7 +3,8 @@
  * Brings the reminder files of every configured project up to the current templates, without
  * touching what the user wrote:
  * - adds the coordinator items that older reminders lack (the "Project memory" item, only for
- *   projects with a library, and the item on workers of other providers);
+ *   projects with a library, the item on workers of other providers, and the item that ends the
+ *   turn after a launch instead of waiting);
  * - writes `worker-manual.md`, the reminder the coordinator pastes into workers on providers the
  *   plugin cannot reach (Antigravity, OpenCode), filled in with the rules of the existing
  *   `worker.md`.
@@ -20,12 +21,14 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const PLUGIN_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const MEMORY_MARKER = "- Project memory:";
 const OTHER_PROVIDER_MARKER = "- A worker on a provider other than";
+const NO_WAIT_MARKER = "- After launching or messaging a worker, end your turn";
 const RULES_HEADING = "Project rules:";
 // Each item goes right before its anchor line, as in the templates.
 // Only the coordinator reads the library; workers get the notes that apply in their brief.
 const ITEMS = [
   { file: "coordinator.md", marker: MEMORY_MARKER, anchor: "- An ended turn", needsLibrary: true },
   { file: "coordinator.md", marker: OTHER_PROVIDER_MARKER, anchor: "- A message ending with [T3O_SIGNAL_V1]" },
+  { file: "coordinator.md", marker: NO_WAIT_MARKER, anchor: "- A message ending with [T3O_SIGNAL_V1]" },
 ];
 
 function fill(text, values) {

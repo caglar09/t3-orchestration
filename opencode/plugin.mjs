@@ -108,18 +108,25 @@ export function createPlugin({ environment = process.env, connect = connectFor, 
     }
     if (session?.parentID ?? session?.data?.parentID) {
       state.threadId = null;
+      log(`session ${sessionID} is a subagent: skipped`);
     } else if (processThread) {
       state.threadId = processThread;
     } else {
       const hash = hashFromSession(session);
+      if (!hash) {
+        // T3 may write the session's permissions after creating it: look again at the next hook.
+        if (!state.noHashLogged) log(`session ${sessionID} has no T3 MCP permission yet (not a T3 thread, or not set up yet)`);
+        state.noHashLogged = true;
+        return state;
+      }
       try {
-        state.threadId = hash ? await threadForHash(hash, { environment, connect }) : null;
+        state.threadId = await threadForHash(hash, { environment, connect });
       } catch (error) {
         // Unknown for now: try again at the next hook rather than mark the session as foreign.
         log(`thread lookup failed for ${sessionID} (server t3-code-${hash}): ${error?.message ?? error}`);
         return state;
       }
-      if (hash && !state.threadId) log(`no configured thread matches t3-code-${hash} (session ${sessionID})`);
+      if (!state.threadId) log(`no configured thread matches t3-code-${hash} (session ${sessionID})`);
     }
     if (state.threadId) log(`session ${sessionID} is T3 thread ${state.threadId}`);
     return state;
@@ -149,8 +156,11 @@ export function createPlugin({ environment = process.env, connect = connectFor, 
         try {
           if (!loggedTools.has(event.sessionID)) {
             loggedTools.add(event.sessionID);
-            const t3Tools = Object.keys(event.tools ?? {}).filter((name) => name.includes("t3_thread_"));
-            log(`session ${event.sessionID}: T3 tools visible to the model: ${t3Tools.length ? t3Tools.join(", ") : "none"}`);
+            const names = Object.keys(event.tools ?? {});
+            const t3Tools = names.filter((name) => name.includes("t3_thread_"));
+            // In OpenCode's code mode, MCP tools are reached through its `execute` tool, not listed.
+            const shown = t3Tools.length ? t3Tools.join(", ") : names.includes("execute") ? "through code mode (execute)" : "none";
+            log(`session ${event.sessionID}: T3 tools visible to the model: ${shown}`);
           }
           const reminder = sessions.get(event.sessionID)?.reminder;
           if (!reminder || !Array.isArray(event.system)) return;

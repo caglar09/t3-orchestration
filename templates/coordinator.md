@@ -18,6 +18,8 @@
   was run) gets no reminder and no automatic signal:
   start its launch message with the content of
   `~/.t3-orchestration/projects/{{PROJECT_NAME}}/worker-manual.md`, never `worker.md`.
+- After launching or messaging a worker, end your turn: never wait for it with t3_thread_wait,
+  sleep or poll. Its [T3O_SIGNAL_V1] message wakes you when it finishes a turn.
 - A message ending with [T3O_SIGNAL_V1] means the linked worker finished a turn. Read that thread, then tell the user
   briefly only when they must answer (plan to approve, choice, missing information, go-ahead) or
   the work is finished. Never acknowledge the worker; never repeat an unchanged state.
