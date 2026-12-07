@@ -138,14 +138,17 @@ with a local MCP-client session that setup issues once with T3's own CLI
 machine. The thread's identity still comes from T3 (`T3CODE_THREAD_ID`), not from the model.
 
 **Does it work with OpenCode?**
-Yes, with OpenCode V2 (2.x). Run `node ~/t3-orchestration/opencode/setup.mjs install`: it adds
-`opencode/plugin.mjs` to the `plugins` list of `~/.config/opencode/opencode.json`, then restart
-OpenCode threads in T3. The plugin reads `T3CODE_THREAD_ID` and the thread's own T3 connection,
-which T3 sets for each `opencode acp` process, injects the role reminder through the `prompt` and
-`context` session hooks, and signals at `experimental.idle`, which runs just before a completed
-turn goes idle (not after an interruption or a failure). Subagent sessions get nothing.
-`~/.t3-orchestration/opencode.log` records whether the plugin loaded, its idle signals and which
-T3 tools the model sees (`t3_thread_launch` and the others, needed for an OpenCode coordinator).
+Yes, with OpenCode V2 (2.x). With T3 Code running, run
+`node ~/t3-orchestration/opencode/setup.mjs install`, then restart T3 Code. It writes a one-line
+loader to `~/.config/opencode/plugins/t3-orchestration.js`, which OpenCode discovers by itself
+(no edit of `opencode.json` or `.jsonc`), and issues the local T3 token if the Codex setup has
+not already. Under T3's OpenCode provider, one shared `opencode serve` runs every thread; the
+plugin finds a session's T3 thread from the per-thread MCP server T3 allows in that session
+(`t3-code-<hash of the thread id>`). Under ACP it reads `T3CODE_THREAD_ID`. It injects the role
+reminder through the `prompt` and `context` session hooks and signals at `experimental.idle`,
+which runs just before a completed turn goes idle (not after an interruption or a failure).
+Subagent sessions get nothing. `~/.t3-orchestration/opencode.log` records whether the plugin
+loaded, which T3 thread each session is, its idle signals and which T3 tools the model sees.
 `experimental.idle` is experimental in OpenCode and may change.
 
 **Does it work with other agents?**
@@ -175,7 +178,7 @@ codex/hooks.mjs              Codex role detection and end-of-turn signal (same r
 codex/t3-client.mjs          Minimal client for T3's local MCP endpoint
 codex/setup.mjs              Codex install / status / uninstall
 opencode/plugin.mjs          OpenCode V2 plugin: reminder and end-of-turn signal (reuses codex/hooks.mjs)
-opencode/setup.mjs           OpenCode install / status / uninstall
+opencode/setup.mjs           OpenCode install / status / uninstall (plugins/ loader + T3 token)
 skills/setup/                Install, add a project, update, uninstall (Claude or Codex)
 skills/orchestrate/          Coordinator and worker rules
 skills/memory/               Incremental memory pass
