@@ -106,5 +106,56 @@ class RulesTest(unittest.TestCase):
         self.assertEqual(self.succeed('normalize', 'Use the pnpm and npm')['tokens'], ['use', 'pnpm', 'npm'])
 
 
+    # Task 2: AGENTS.md managed block and CLAUDE.md import
+
+    def test_block_is_appended_and_outside_text_is_kept(self) -> None:
+        (self.repo / 'AGENTS.md').write_text('# Team notes\n\nKeep this.\n')
+        self.succeed('render-test', payload={'rules': [{'id': 'R-001', 'text': 'Use pnpm.', 'ref': None}]})
+        text = (self.repo / 'AGENTS.md').read_text()
+        self.assertTrue(text.startswith('# Team notes\n\nKeep this.\n\n<!-- t3o:rules:start'))
+        self.assertIn('- R-001: Use pnpm.\n', text)
+        self.assertIn('docs/decisions/README.md', text)
+        self.assertTrue(text.endswith('<!-- t3o:rules:end -->\n'))
+        self.assertEqual(self.succeed('rules'), [{'id': 'R-001', 'text': 'Use pnpm.', 'ref': None}])
+
+    def test_the_block_is_replaced_in_place(self) -> None:
+        self.succeed('render-test', payload={'rules': [{'id': 'R-001', 'text': 'Use pnpm.', 'ref': None}]})
+        with (self.repo / 'AGENTS.md').open('a') as output:
+            output.write('\n## After\n\nKept too.\n')
+        rules = [{'id': 'R-001', 'text': 'Use pnpm.', 'ref': None},
+                 {'id': 'R-002', 'text': 'Never call the payment API from the client.', 'ref': 'D-0004'}]
+        self.succeed('render-test', payload={'rules': rules})
+        text = (self.repo / 'AGENTS.md').read_text()
+        self.assertEqual(text.count('t3o:rules:start'), 1)
+        self.assertTrue(text.endswith('\n## After\n\nKept too.\n'))
+        self.assertIn('- R-002: Never call the payment API from the client. (D-0004)\n', text)
+        self.assertEqual(self.succeed('rules'), rules)
+
+    def test_a_broken_block_is_refused_and_left_unchanged(self) -> None:  # Review Focus 2
+        for broken in ['<!-- t3o:rules:start -->\n- R-001: A\n',
+                       '- R-001: A\n<!-- t3o:rules:end -->\n',
+                       '<!-- t3o:rules:start -->\n- R-001: A\n- R-001: B\n<!-- t3o:rules:end -->\n',
+                       '<!-- t3o:rules:start -->\nsomething else\n<!-- t3o:rules:end -->\n']:
+            (self.repo / 'AGENTS.md').write_text(broken)
+            self.refuse('render-test', payload={'rules': []})
+            self.refuse('rules')
+            self.assertEqual((self.repo / 'AGENTS.md').read_text(), broken)
+            self.assertFalse((self.repo / 'CLAUDE.md').exists())
+
+    def test_claude_md_imports_agents_md_once(self) -> None:
+        self.succeed('render-test', payload={'rules': []})
+        self.assertEqual((self.repo / 'CLAUDE.md').read_text(), '@AGENTS.md\n')
+        (self.repo / 'CLAUDE.md').write_text('# Claude\n')
+        self.succeed('render-test', payload={'rules': []})
+        self.succeed('render-test', payload={'rules': []})
+        self.assertEqual((self.repo / 'CLAUDE.md').read_text(), '# Claude\n\n@AGENTS.md\n')
+
+    def test_a_claude_md_link_to_agents_md_is_left_alone(self) -> None:
+        (self.repo / 'AGENTS.md').write_text('# Shared\n')
+        (self.repo / 'CLAUDE.md').symlink_to('AGENTS.md')
+        self.succeed('render-test', payload={'rules': [{'id': 'R-001', 'text': 'Use pnpm.', 'ref': None}]})
+        self.assertNotIn('@AGENTS.md', (self.repo / 'AGENTS.md').read_text())
+        self.assertTrue((self.repo / 'CLAUDE.md').is_symlink())
+
 if __name__ == '__main__':
     unittest.main()
