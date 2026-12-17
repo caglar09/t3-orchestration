@@ -11,17 +11,21 @@ Prints one JSON value on stdout; on error, exits 1 with "Rules operation failed:
 from __future__ import annotations
 
 import argparse
+import contextlib
+from datetime import datetime, timezone
+import fcntl
 import hashlib
 import json
 import math
 import os
 from pathlib import Path
 import re
+import secrets
 import subprocess
 import sys
 import tempfile
 import unicodedata
-from typing import Any
+from typing import Any, Iterator
 
 
 PROJECT_NAME = re.compile(r'[a-z0-9][a-z0-9-]*')
@@ -40,6 +44,9 @@ INDEX_FILE = 'README.md'
 HISTORY_FILE = 'RULES-HISTORY.md'
 FRONTMATTER_LINE = re.compile(r'([a-z_]+):(?: (.*))?')
 RULE_LINE = re.compile(r'- (R-\d{3,}): (.+?)(?: \((D-\d{4,})\))?')
+KINDS = {'rule', 'decision'}
+ORIGINS = {'coordinator', 'memory'}
+SOURCE_PREFIXES = ('t3-thread://v1/', 'https://', 'file://')
 STOP_WORDS = {'the', 'a', 'an', 'and', 'or', 'of', 'to', 'is', 'are',
               've', 'ile', 'bir', 'bu', 'da', 'de', 'icin'}
 
@@ -452,7 +459,8 @@ def current_decisions(project: dict[str, Any], include_inactive: bool = True) ->
 
 
 
-def entries(project: dict[str, Any], include_inactive: bool = False) -> list[dict[str, Any]]:
+def entries(project: dict[str, Any], include_inactive: bool = False,
+            queue: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """Everything search looks at: rules, decisions (active unless asked) and waiting candidates."""
     found = [{'id': rule['id'], 'kind': 'rule', 'text': rule['text'], 'scope': [], 'search': rule['text']}
              for rule in current_rules(project)]
@@ -460,6 +468,9 @@ def entries(project: dict[str, Any], include_inactive: bool = False) -> list[dic
         found.append({'id': decision['id'], 'kind': 'decision', 'text': decision['title'], 'scope': decision['scope'],
                       'path': decision['path'], 'status': decision['status'],
                       'search': ' '.join([decision['title'], decision['body'], *decision['tags']])})
+    for candidate in pending(queue if queue is not None else load_queue(project['queue'])):
+        found.append({'id': candidate['id'], 'kind': 'candidate', 'text': candidate['text'], 'scope': candidate['scope'],
+                      'search': ' '.join([candidate['text'], candidate.get('reason', ''), *candidate['tags']])})
     return found
 
 
@@ -479,6 +490,120 @@ def recall(fixture: Path) -> dict[str, Any]:
     return {'top3': round((total - len(misses)) / total, 4) if total else 0.0, 'misses': misses}
 
 
+
+def now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec='seconds')
+
+
+@contextlib.contextmanager
+def locked(project: dict[str, Any]) -> Iterator[None]:
+    """One lock per project around the queue and the repository writes."""
+    project['lock'].parent.mkdir(parents=True, exist_ok=True)
+    with project['lock'].open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def load_queue(path: Path) -> dict[str, Any]:
+    try:
+        queue = json.loads(path.read_text(encoding='utf-8'))
+    except FileNotFoundError:
+        return {'version': 1, 'candidates': []}
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        raise ValueError(f'{path} is not valid JSON; fix or move it, it is left as it is') from None
+    if not isinstance(queue, dict) or not isinstance(queue.get('candidates'), list) or \
+            not all(isinstance(candidate, dict) for candidate in queue['candidates']):
+        raise ValueError(f'{path} does not hold a candidate list; fix or move it, it is left as it is')
+    return queue
+
+
+def save_queue(path: Path, queue: dict[str, Any]) -> None:
+    write_atomic(path, json.dumps(queue, ensure_ascii=False, indent=2) + '\n', mode=0o600)
+
+
+def string_list(payload: dict[str, Any], key: str) -> list[str]:
+    value = payload.get(key) or []
+    if not isinstance(value, list) or any(not isinstance(item, str) or not item.strip() or len(item) > 200 for item in value):
+        raise ValueError(f'{key} must be a list of strings')
+    return [item.strip() for item in value]
+
+
+def candidate_from(payload: Any) -> dict[str, Any]:
+    if not isinstance(payload, dict):
+        raise ValueError('Expected one JSON object on stdin')
+    kind = payload.get('kind')
+    if kind not in KINDS:
+        raise ValueError('kind must be rule or decision')
+    text = payload.get('text')
+    if not isinstance(text, str) or not text.strip() or len(text.strip()) > 300:
+        raise ValueError('text must be 1 to 300 characters')
+    if kind == 'rule' and '\n' in text.strip():
+        raise ValueError('A rule is one sentence on one line')
+    reason = payload.get('reason') or ''
+    if not isinstance(reason, str) or len(reason) > 1000:
+        raise ValueError('reason must be text of at most 1000 characters')
+    source = payload.get('source')
+    if not isinstance(source, str) or not source.startswith(SOURCE_PREFIXES) or len(source) > 2000:
+        raise ValueError('A traceable source is required (t3-thread://v1/..., https://... or file://...)')
+    origin = payload.get('origin', 'coordinator')
+    if origin not in ORIGINS:
+        raise ValueError('origin must be coordinator or memory')
+    return {'kind': kind, 'text': text.strip(), 'reason': reason.strip(), 'scope': string_list(payload, 'scope'),
+            'tags': string_list(payload, 'tags'), 'source': source, 'origin': origin}
+
+
+def duplicate_of(project: dict[str, Any], queue: dict[str, Any], print_: str) -> str | None:
+    """The id of an entry with the same normalized text: a rule, an active decision or a candidate."""
+    for rule in current_rules(project):
+        if fingerprint(rule['text']) == print_:
+            return f"saved as {rule['id']}"
+    for decision in current_decisions(project, include_inactive=False):
+        first_paragraph = decision['body'].split('\n\n', 1)[0]
+        if print_ in (fingerprint(decision['title']), fingerprint(first_paragraph)):
+            return f"saved as {decision['id']}"
+    for candidate in queue['candidates']:
+        if candidate.get('fingerprint') != print_:
+            continue
+        if candidate.get('status') == 'pending':
+            return f"waiting as {candidate['id']}"
+        if candidate.get('status') == 'rejected':
+            return f"the user said no to it: rejected {candidate['id']}"
+    return None
+
+
+def propose(project: dict[str, Any], payload: Any) -> dict[str, Any]:
+    candidate = candidate_from(payload)
+    queue = load_queue(project['queue'])
+    print_ = fingerprint(candidate['text'])
+    duplicate = duplicate_of(project, queue, print_)
+    if duplicate:
+        raise ValueError(f'Not proposed, already {duplicate}')
+    similar = [{key: hit[key] for key in ('id', 'kind', 'text', 'score')}
+               for hit in rank(candidate['text'], entries(project, queue=queue), 3)]
+    existing = {entry.get('id') for entry in queue['candidates']}
+    candidate_id = f'c-{secrets.token_hex(4)}'
+    while candidate_id in existing:
+        candidate_id = f'c-{secrets.token_hex(4)}'
+    queue['candidates'].append({'id': candidate_id, **candidate, 'status': 'pending', 'createdAt': now(),
+                                'askedAt': None, 'fingerprint': print_, 'similar': similar})
+    save_queue(project['queue'], queue)
+    return {'id': candidate_id, 'status': 'pending', 'similar': similar}
+
+
+def find_candidate(queue: dict[str, Any], candidate_id: str, pending_only: bool = True) -> dict[str, Any]:
+    for candidate in queue['candidates']:
+        if candidate.get('id') == candidate_id:
+            if pending_only and candidate.get('status') != 'pending':
+                raise ValueError(f"{candidate_id} is already {candidate.get('status')}")
+            return candidate
+    raise ValueError(f'No candidate {candidate_id}')
+
+
+def pending(queue: dict[str, Any]) -> list[dict[str, Any]]:
+    waiting = [candidate for candidate in queue['candidates'] if candidate.get('status') == 'pending']
+    return sorted(waiting, key=lambda candidate: candidate.get('createdAt') or '')
+
+
 def public(decision: dict[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in decision.items() if key != 'file'}
 
@@ -487,7 +612,8 @@ def status(project: dict[str, Any]) -> dict[str, Any]:
     return {
         'repo': str(project['repo']), 'rulesFile': project['rules_file_name'],
         'decisionsDir': project['decisions_dir_name'], 'rules': len(current_rules(project)),
-        'decisions': len(current_decisions(project, include_inactive=False)), 'pending': 0,
+        'decisions': len(current_decisions(project, include_inactive=False)),
+        'pending': len(pending(load_queue(project['queue']))),
     }
 
 
@@ -516,6 +642,25 @@ def dispatch(args: argparse.Namespace) -> Any:
         return {'ok': True}
     if args.command == 'decisions':
         return [public(d) for d in current_decisions(project, include_inactive=args.all)]
+    if args.command in ('propose', 'pending', 'asked', 'reject'):
+        payload = read_payload() if args.command == 'propose' else None
+        with locked(project):
+            if args.command == 'propose':
+                return propose(project, payload)
+            queue = load_queue(project['queue'])
+            if args.command == 'pending':
+                return pending(queue)
+            if args.command == 'asked':
+                chosen = [find_candidate(queue, candidate_id) for candidate_id in args.ids]
+                for candidate in chosen:
+                    candidate['askedAt'] = now()
+                save_queue(project['queue'], queue)
+                return {'asked': len(chosen)}
+            candidate = find_candidate(queue, args.id)
+            candidate['status'] = 'rejected'
+            candidate['answeredAt'] = now()
+            save_queue(project['queue'], queue)
+            return {'id': args.id, 'status': 'rejected'}
     if args.command == 'search':
         return rank(args.text, entries(project, args.all), args.limit)
     if args.command == 'match':
@@ -535,6 +680,10 @@ def build_parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest='command', required=True, metavar='COMMAND')
     commands.add_parser('status', help='Configured paths and counts')
     commands.add_parser('rules', help='The rules in the managed block')
+    commands.add_parser('propose', help='Queue a rule or decision candidate (JSON on stdin)')
+    commands.add_parser('pending', help='Candidates waiting for the user, oldest first')
+    commands.add_parser('asked', help='Mark candidates as asked').add_argument('ids', nargs='+')
+    commands.add_parser('reject', help='The user said no').add_argument('id')
     search = commands.add_parser('search', help='Rules, decisions and candidates ranked for TEXT')
     search.add_argument('text')
     search.add_argument('--all', action='store_true', help='Include superseded decisions')

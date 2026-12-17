@@ -248,5 +248,56 @@ class RulesTest(unittest.TestCase):
         baseline = json.loads(FIXTURE.read_text())['baseline']
         self.assertGreaterEqual(result['top3'], baseline, result['misses'])
 
+    # Task 5: candidate queue
+
+    @property
+    def queue_path(self) -> Path:
+        return self.home / 'projects' / 'demo' / 'rule-candidates.json'
+
+    def candidate(self, **changes: object) -> dict:
+        return {'kind': 'rule', 'text': 'Use pnpm, never npm.', 'reason': 'The lockfile is pnpm-lock.yaml.',
+                'source': 't3-thread://v1/coordinator#5', 'origin': 'coordinator', **changes}
+
+    def test_propose_returns_similar_entries_and_refuses_exact_duplicates(self) -> None:
+        self.add_rule('R-001', 'Use pnpm, never npm.')
+        out = self.succeed('propose', payload=self.candidate(text='We use pnpm for every install.'))
+        self.assertRegex(out['id'], r'^c-[0-9a-f]{8}$')
+        self.assertEqual(out['status'], 'pending')
+        self.assertEqual(out['similar'][0]['id'], 'R-001')
+        self.assertIn('R-001', self.refuse('propose', payload=self.candidate(text='use PNPM, never npm')))
+        self.assertIn(out['id'], self.refuse('propose', payload=self.candidate(text='We use pnpm for every install!')))
+        self.assertEqual(self.succeed('status')['pending'], 1)
+
+    def test_a_rejected_sentence_is_not_proposed_again(self) -> None:
+        cid = self.succeed('propose', payload=self.candidate())['id']
+        self.assertEqual(self.succeed('reject', cid)['status'], 'rejected')
+        self.assertIn('rejected ' + cid, self.refuse('propose', payload=self.candidate(origin='memory')))
+        self.assertEqual(self.succeed('pending'), [])
+
+    def test_asked_candidates_stay_pending(self) -> None:
+        cid = self.succeed('propose', payload=self.candidate())['id']
+        self.assertIsNone(self.succeed('pending')[0]['askedAt'])
+        self.assertEqual(self.succeed('asked', cid), {'asked': 1})
+        self.assertIsNotNone(self.succeed('pending')[0]['askedAt'])
+        self.refuse('asked', 'c-00000000')
+
+    def test_invalid_candidates_are_refused(self) -> None:
+        for change in [{'kind': 'note'}, {'source': 'somewhere'}, {'origin': 'worker'}, {'text': ''},
+                       {'text': 'x' * 301}, {'text': 'two\nlines'}, {'scope': 'src/**'}, {'tags': [1]}]:
+            self.refuse('propose', payload=self.candidate(**change))
+        self.assertFalse(self.queue_path.exists())
+
+    def test_concurrent_proposals_all_land(self) -> None:  # Review Focus 4
+        procs = [self.spawn_rules('propose', payload=self.candidate(text=f'Rule number {i}.')) for i in range(8)]
+        self.assertTrue(all(process.wait() == 0 for process in procs))
+        self.assertEqual(len({c['id'] for c in self.succeed('pending')}), 8)
+
+    def test_a_corrupt_queue_is_reported_and_kept(self) -> None:  # Review Focus 5
+        self.queue_path.parent.mkdir(parents=True)
+        self.queue_path.write_text('{not json')
+        self.assertIn('rule-candidates.json', self.refuse('pending'))
+        self.refuse('propose', payload=self.candidate())
+        self.assertEqual(self.queue_path.read_text(), '{not json')
+
 if __name__ == '__main__':
     unittest.main()
