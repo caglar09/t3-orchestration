@@ -99,52 +99,75 @@ async function readOrNull(path) {
   }
 }
 
-async function upgradeItems(project, directory, values) {
+/**
+ * The changes `project` needs, computed without writing anything. Items for the same file are
+ * planned on the text the previous item produced, so applying them in order gives one final text.
+ * A change: { project, file, path, kind: "item-added" | "file-written" | "skipped", label,
+ * marker?, reason?, next? } where `next` is the file's whole new text.
+ */
+export async function planUpgrade(project, { home, pluginRoot = PLUGIN_ROOT }) {
+  const directory = join(home, "projects", project.name);
+  const values = {
+    libraryPath: project.libraryPath,
+    pluginRoot,
+    projectName: project.name,
+    coordinatorThreadId: project.coordinatorThreadId,
+  };
+  const changes = [];
+  const working = new Map();
+  const skip = (file, label, reason, marker) => changes.push({ project: project.name, file, path: join(directory, file), kind: "skipped", label, marker, reason });
+
   for (const { file, marker, anchor, needsLibrary, needsRepo } of ITEMS) {
     const label = `${project.name}/${file} (${marker.slice(2)}…)`;
-    if (needsLibrary && !project.libraryPath) {
-      console.log(`${label}: no memory, skipped`);
-      continue;
-    }
-    if (needsRepo && !project.repoPath) {
-      console.log(`${label}: no repoPath, skipped`);
-      continue;
-    }
+    if (needsLibrary && !project.libraryPath) { skip(file, label, "no memory, skipped", marker); continue; }
+    if (needsRepo && !project.repoPath) { skip(file, label, "no repoPath, skipped", marker); continue; }
     const path = join(directory, file);
-    const reminder = await readOrNull(path);
-    if (reminder === null) {
-      console.log(`${label}: missing, skipped`);
-      continue;
-    }
-    const template = await readFile(join(PLUGIN_ROOT, "templates", file), "utf8");
+    const reminder = working.has(path) ? working.get(path) : await readOrNull(path);
+    if (reminder === null) { skip(file, label, "missing, skipped", marker); continue; }
+    const template = await readFile(join(pluginRoot, "templates", file), "utf8");
     const next = withItem(reminder, templateItem(template, marker, values), anchor, marker);
-    if (next === null) {
-      console.log(`${label}: already has it`);
-      continue;
-    }
-    await copyFile(path, `${path}.bak`);
-    await writeFile(path, next);
-    console.log(`${label}: item added (backup: ${file}.bak)`);
+    if (next === null) { skip(file, label, "already has it", marker); continue; }
+    working.set(path, next);
+    changes.push({ project: project.name, file, path, kind: "item-added", label, marker, next });
   }
-}
 
-async function writeWorkerManual(project, directory, values) {
-  const path = join(directory, "worker-manual.md");
+  const manualLabel = `${project.name}/worker-manual.md`;
   const worker = await readOrNull(join(directory, "worker.md"));
   if (worker === null) {
-    console.log(`${project.name}/worker-manual.md: no worker.md to take the rules from, skipped`);
-    return;
+    skip("worker-manual.md", manualLabel, "no worker.md to take the rules from, skipped");
+    return changes;
   }
-  const template = await readFile(join(PLUGIN_ROOT, "templates", "worker-manual.md"), "utf8");
+  const template = await readFile(join(pluginRoot, "templates", "worker-manual.md"), "utf8");
   const next = workerManual(template, values, worker);
+  const path = join(directory, "worker-manual.md");
   const current = await readOrNull(path);
   // The file is the user's once written: an edited or older one is reported, never replaced.
   if (current !== null) {
-    console.log(`${project.name}/worker-manual.md: ${current === next ? "up to date" : "differs from the template, left alone"}`);
-    return;
+    skip("worker-manual.md", manualLabel, current === next ? "up to date" : "differs from the template, left alone");
+    return changes;
   }
-  await writeFile(path, next);
-  console.log(`${project.name}/worker-manual.md: written`);
+  changes.push({ project: project.name, file: "worker-manual.md", path, kind: "file-written", label: manualLabel, next });
+  return changes;
+}
+
+/** Writes planned changes: each changed reminder once, its previous text kept as `<file>.bak`. */
+export async function applyUpgrade(changes) {
+  const finals = new Map();
+  for (const change of changes) {
+    if (change.kind === "skipped") continue;
+    finals.set(change.path, change);
+  }
+  for (const [path, change] of finals) {
+    if (change.kind === "item-added") await copyFile(path, `${path}.bak`);
+    await writeFile(path, change.next);
+  }
+}
+
+/** One output line for a change, worded as done, or as to be done in a dry run. */
+export function formatChange(change, { dryRun = false } = {}) {
+  if (change.kind === "item-added") return `${change.label}: ${dryRun ? "item to add" : `item added (backup: ${change.file}.bak)`}`;
+  if (change.kind === "file-written") return `${change.label}: ${dryRun ? "to write" : "written"}`;
+  return `${change.label}: ${change.reason}`;
 }
 
 async function main() {
@@ -152,15 +175,9 @@ async function main() {
   const config = JSON.parse(await readFile(join(home, "config.json"), "utf8"));
   for (const project of config.projects ?? []) {
     if (!project?.name) continue;
-    const directory = join(home, "projects", project.name);
-    const values = {
-      libraryPath: project.libraryPath,
-      pluginRoot: PLUGIN_ROOT,
-      projectName: project.name,
-      coordinatorThreadId: project.coordinatorThreadId,
-    };
-    await upgradeItems(project, directory, values);
-    await writeWorkerManual(project, directory, values);
+    const changes = await planUpgrade(project, { home, pluginRoot: PLUGIN_ROOT });
+    await applyUpgrade(changes);
+    for (const change of changes) console.log(formatChange(change));
   }
 }
 

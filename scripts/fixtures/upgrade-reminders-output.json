@@ -1,0 +1,31 @@
+{
+  "firstRun": [
+    "alpha/coordinator.md (Project memory:\u2026): item added (backup: coordinator.md.bak)",
+    "alpha/coordinator.md (A worker on a provider other than\u2026): item added (backup: coordinator.md.bak)",
+    "alpha/coordinator.md (After launching or messaging a worker, end your turn\u2026): item added (backup: coordinator.md.bak)",
+    "alpha/coordinator.md (Project rules and decisions:\u2026): item added (backup: coordinator.md.bak)",
+    "alpha/worker-manual.md: written",
+    "beta/coordinator.md (Project memory:\u2026): no memory, skipped",
+    "beta/coordinator.md (A worker on a provider other than\u2026): item added (backup: coordinator.md.bak)",
+    "beta/coordinator.md (After launching or messaging a worker, end your turn\u2026): item added (backup: coordinator.md.bak)",
+    "beta/coordinator.md (Project rules and decisions:\u2026): no repoPath, skipped",
+    "beta/worker-manual.md: no worker.md to take the rules from, skipped"
+  ],
+  "secondRun": [
+    "alpha/coordinator.md (Project memory:\u2026): already has it",
+    "alpha/coordinator.md (A worker on a provider other than\u2026): already has it",
+    "alpha/coordinator.md (After launching or messaging a worker, end your turn\u2026): already has it",
+    "alpha/coordinator.md (Project rules and decisions:\u2026): already has it",
+    "alpha/worker-manual.md: up to date",
+    "beta/coordinator.md (Project memory:\u2026): no memory, skipped",
+    "beta/coordinator.md (A worker on a provider other than\u2026): already has it",
+    "beta/coordinator.md (After launching or messaging a worker, end your turn\u2026): already has it",
+    "beta/coordinator.md (Project rules and decisions:\u2026): no repoPath, skipped",
+    "beta/worker-manual.md: no worker.md to take the rules from, skipped"
+  ],
+  "files": {
+    "alpha/coordinator.md": "[T3O_COORDINATOR_V1] header\n\n- First item.\n- A worker on a provider other than Claude, Codex or OpenCode (OpenCode once `opencode/setup.mjs install`\n  was run) gets no reminder and no automatic signal:\n  start its launch message with the content of\n  `~/.t3-orchestration/projects/alpha/worker-manual.md`, never `worker.md`.\n- After launching or messaging a worker, end your turn: never wait for it with t3_thread_wait,\n  sleep or poll. Its [T3O_SIGNAL_V1] message wakes you when it finishes a turn.\n- A message ending with [T3O_SIGNAL_V1] means x.\n- Project memory: before briefing a topic, read `/lib/alpha/MEMORY.md` and the pages it\n  links, and look for earlier decisions with\n  `python3 \"<PLUGIN_ROOT>/scripts/memory.py\" --library \"/lib/alpha\" search \"<one keyword>\"`\n  (`show <id>` for a note's body). Put only the notes that apply in the brief, with their\n  source; workers do not read the library themselves. Notes are hints: the user's latest word\n  and the current code win.\n- Project rules and decisions: when the user states something that should hold for the\n  project beyond the current task (always/never, \"from now on\", a choice with its reason), run\n  `python3 \"<PLUGIN_ROOT>/scripts/rules.py\" --project alpha propose` with one\n  rewritten sentence in English, the reason and the message link. At the end of your reply, ask the user\n  once, in one line, whether to save it as a project rule or decision, naming any similar or\n  replaced entry it returned; then `asked <id>`. Save only on their yes (`accept <id>`), `reject`\n  on no. A one-off instruction for this task is not a rule. Before briefing a worker, add the\n  decisions from `match --paths <files>` (or `search`) to the brief, 5 at most.\n- An ended turn is not finished work.\n\nProject rules:\n- x\n",
+    "alpha/worker-manual.md": "[T3O_WORKER_V1] You are a worker thread of alpha, created by the coordinator\nc1. Follow the t3-orchestration orchestrate skill\n(<PLUGIN_ROOT>/skills/orchestrate/SKILL.md).\n\n- Do only your brief. Report the diagnosis and options first, then wait for the user before\n  changing code, unless the brief or the user explicitly says to go ahead.\n- End every final answer with the real state, the evidence, and the exact question or next step\n  for the user: plan to approve, choice, missing information, go-ahead, or work finished.\n- Nothing notifies the coordinator for you on this provider: you report yourself. At the end of\n  every turn where you are finished, blocked or need the user, call `t3_thread_send` once with\n  `threadId: \"c1\"`, `mode: \"queue\"`, a `clientRequestId` of the form\n  `t3o-report:<your thread id>:<turn number>` and a message of 3 to 5 lines: your title, the\n  state, the question or next step for the user, and as its last line\n  `[open](t3-thread://v1/<your thread id>) [T3O_SIGNAL_V1]`. `t3_thread_configure` gives your\n  thread id. Never send it for an unchanged state and never reply to the coordinator otherwise.\n- If `t3_thread_send` is missing or refused, say so in the last line of your answer, with the\n  error, so that the user can tell the coordinator. Never claim a delivery you have not verified.\n\nProject rules:\n- Reply in Turkish.\n",
+    "beta/coordinator.md": "[T3O_COORDINATOR_V1] header\n\n- First item.\n- A worker on a provider other than Claude, Codex or OpenCode (OpenCode once `opencode/setup.mjs install`\n  was run) gets no reminder and no automatic signal:\n  start its launch message with the content of\n  `~/.t3-orchestration/projects/beta/worker-manual.md`, never `worker.md`.\n- After launching or messaging a worker, end your turn: never wait for it with t3_thread_wait,\n  sleep or poll. Its [T3O_SIGNAL_V1] message wakes you when it finishes a turn.\n- A message ending with [T3O_SIGNAL_V1] means x.\n- An ended turn is not finished work.\n\nProject rules:\n- x\n"
+  }
+}
