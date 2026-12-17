@@ -1,6 +1,6 @@
 # Project rules and decisions capture — design
 
-Status: approved design, not implemented. Date: 2026-12-17. Decisions confirmed by the user on 2026-12-17 (see the last section).
+Status: approved design, implemented (see the plan's implementation notes). Date: 2026-12-17. Decisions confirmed by the user on 2026-12-17 (see the last section).
 
 ## Özet (TR)
 
