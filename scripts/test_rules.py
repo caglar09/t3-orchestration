@@ -299,5 +299,118 @@ class RulesTest(unittest.TestCase):
         self.refuse('propose', payload=self.candidate())
         self.assertEqual(self.queue_path.read_text(), '{not json')
 
+    # Task 6: accept
+
+    def accept_rule(self, text: str) -> dict:
+        return self.succeed('accept', self.succeed('propose', payload=self.candidate(text=text))['id'])
+
+    def accept_decision(self, text: str, scope: list[str] | None = None, *extra: str) -> dict:
+        cid = self.succeed('propose', payload=self.candidate(kind='decision', text=text, scope=scope or []))['id']
+        return self.succeed('accept', cid, *extra)
+
+    def test_accepting_a_rule_writes_the_block_and_commits_only_those_files(self) -> None:
+        (self.repo / 'notes.txt').write_text('unrelated work in progress')
+        (self.repo / 'README.md').write_text('# Demo, edited\n')
+        cid = self.succeed('propose', payload=self.candidate(text='Use pnpm, never npm.'))['id']
+        out = self.succeed('accept', cid)
+        self.assertEqual(out['id'], 'R-001')
+        self.assertEqual(sorted(out['paths']), ['AGENTS.md', 'CLAUDE.md'])
+        self.assertEqual(out['commit'], self.git('rev-parse', 'HEAD'))
+        self.assertEqual(self.git('log', '-1', '--format=%s'), 'docs(rules): add R-001')
+        self.assertEqual(sorted(self.git('show', '--name-only', '--format=', 'HEAD').split()), ['AGENTS.md', 'CLAUDE.md'])
+        status = self.git('status', '--porcelain')
+        self.assertIn('?? notes.txt', status)
+        self.assertIn('M README.md', status)
+        self.assertEqual(self.succeed('rules'), [{'id': 'R-001', 'text': 'Use pnpm, never npm.', 'ref': None}])
+        self.assertEqual(self.succeed('pending'), [])
+        self.assertIn('accepted', self.refuse('accept', cid))
+
+    def test_superseding_moves_the_old_rule_to_history(self) -> None:
+        self.accept_rule('Use npm.')
+        cid = self.succeed('propose', payload=self.candidate(text='Use pnpm, never npm.'))['id']
+        self.succeed('accept', cid, '--supersedes', 'R-001')
+        self.assertEqual([r['id'] for r in self.succeed('rules')], ['R-002'])
+        history = (self.repo / 'docs/decisions/RULES-HISTORY.md').read_text()
+        self.assertIn('- R-001 → replaced by R-002 on ', history)
+        self.assertTrue(history.endswith(': Use npm.\n'))
+        self.assertEqual(self.git('log', '-1', '--format=%s'), 'docs(rules): replace R-001 with R-002')
+        # A replaced id is never given out again.
+        self.assertEqual(self.accept_rule('Use Node 22.')['id'], 'R-003')
+
+    def test_superseding_a_decision_keeps_both_files(self) -> None:
+        first = self.accept_decision('Usage-based billing.', ['src/billing/**'])
+        self.assertEqual(first['id'], 'D-0001')
+        self.assertEqual(self.git('log', '-1', '--format=%s'), 'docs(decisions): add D-0001')
+        self.assertIn('docs/decisions/0001-usage-based-billing.md', first['paths'])
+        # The first decision also adds the AGENTS.md pointer, so agents outside t3-orchestration find it.
+        self.assertIn('docs/decisions/README.md', (self.repo / 'AGENTS.md').read_text())
+        second = self.accept_decision('Monthly invoices, not usage-based billing.', ['src/billing/**'], '--supersedes', 'D-0001')
+        statuses = {d['id']: d['status'] for d in self.succeed('decisions', '--all')}
+        self.assertEqual(statuses, {'D-0001': 'superseded', 'D-0002': 'active'})
+        self.assertEqual(self.git('log', '-1', '--format=%s'), 'docs(decisions): replace D-0001 with D-0002')
+        decisions = {d['id']: d for d in self.succeed('decisions', '--all')}
+        self.assertEqual(decisions['D-0001']['superseded_by'], 'D-0002')
+        self.assertEqual(decisions['D-0002']['supersedes'], 'D-0001')
+        self.assertEqual(decisions['D-0002']['title'], 'Monthly invoices, not usage-based billing')
+        self.assertIn('Why: The lockfile is pnpm-lock.yaml.', decisions['D-0002']['body'])
+        self.assertEqual(sorted(second['paths']), ['docs/decisions/0001-usage-based-billing.md',
+                                                   'docs/decisions/0002-monthly-invoices-not-usage-based-billing.md',
+                                                   'docs/decisions/README.md'])
+
+    def test_supersedes_must_name_a_current_entry_of_the_same_kind(self) -> None:
+        self.accept_rule('Use npm.')
+        cid = self.succeed('propose', payload=self.candidate(text='Use pnpm.'))['id']
+        self.refuse('accept', cid, '--supersedes', 'R-009')
+        self.refuse('accept', cid, '--supersedes', 'D-0001')
+        self.assertEqual(self.succeed('pending')[0]['id'], cid)
+
+    def test_a_candidate_can_be_saved_as_the_other_kind_with_new_wording(self) -> None:
+        cid = self.succeed('propose', payload=self.candidate(kind='decision', text='We picked pnpm.'))['id']
+        out = self.succeed('accept', cid, '--as', 'rule', '--text', 'Use pnpm for every install.')
+        self.assertEqual(out['id'], 'R-001')
+        self.assertEqual(self.succeed('rules')[0]['text'], 'Use pnpm for every install.')
+
+    def test_the_rule_cap_is_enforced(self) -> None:
+        self.write_config(capture={'maxRules': 1})
+        self.accept_rule('First rule.')
+        cid = self.succeed('propose', payload=self.candidate(text='Second rule.'))['id']
+        self.assertIn('maxRules', self.refuse('accept', cid))
+        self.assertEqual(self.succeed('pending')[0]['id'], cid)
+
+    def test_a_busy_or_dirty_repository_changes_nothing(self) -> None:  # Review Focus 3
+        cid = self.succeed('propose', payload=self.candidate())['id']
+        head = self.git('rev-parse', 'HEAD')
+        (self.repo / 'AGENTS.md').write_text('hand edit, not committed\n')
+        self.assertIn('AGENTS.md', self.refuse('accept', cid))
+        self.assertEqual((self.repo / 'AGENTS.md').read_text(), 'hand edit, not committed\n')
+        self.assertFalse((self.repo / 'CLAUDE.md').exists())
+        (self.repo / 'AGENTS.md').unlink()
+        (self.repo / '.git/MERGE_HEAD').write_text('0' * 40)
+        self.assertIn('merge', self.refuse('accept', cid))
+        self.assertFalse((self.repo / 'AGENTS.md').exists())
+        self.assertEqual(self.git('rev-parse', 'HEAD'), head)
+        self.assertEqual(self.succeed('pending')[0]['id'], cid)
+
+    def test_a_failed_commit_restores_the_files(self) -> None:
+        (self.repo / 'AGENTS.md').write_text('# Agents\n')
+        self.git('add', 'AGENTS.md')
+        self.git('commit', '-q', '-m', 'agents')
+        hook = self.repo / '.git/hooks/pre-commit'
+        hook.write_text('#!/bin/sh\nexit 1\n')
+        hook.chmod(0o755)
+        cid = self.succeed('propose', payload=self.candidate())['id']
+        self.assertIn('commit', self.refuse('accept', cid))
+        self.assertEqual((self.repo / 'AGENTS.md').read_text(), '# Agents\n')
+        self.assertFalse((self.repo / 'CLAUDE.md').exists())
+        self.assertEqual(self.git('status', '--porcelain'), '')
+        self.assertEqual(self.succeed('pending')[0]['id'], cid)
+
+    def test_commit_none_writes_without_committing(self) -> None:
+        self.write_config(capture={'commit': 'none'})
+        head = self.git('rev-parse', 'HEAD')
+        self.assertIsNone(self.accept_rule('First rule.')['commit'])
+        self.assertEqual(self.accept_rule('Second rule.')['id'], 'R-002')
+        self.assertEqual(self.git('rev-parse', 'HEAD'), head)
+
 if __name__ == '__main__':
     unittest.main()

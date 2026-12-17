@@ -47,6 +47,9 @@ RULE_LINE = re.compile(r'- (R-\d{3,}): (.+?)(?: \((D-\d{4,})\))?')
 KINDS = {'rule', 'decision'}
 ORIGINS = {'coordinator', 'memory'}
 SOURCE_PREFIXES = ('t3-thread://v1/', 'https://', 'file://')
+BUSY_STATES = {'rebase-merge': 'a rebase', 'rebase-apply': 'a rebase or am', 'MERGE_HEAD': 'a merge',
+               'CHERRY_PICK_HEAD': 'a cherry-pick', 'REVERT_HEAD': 'a revert'}
+RULE_ID = re.compile(r'R-\d{3,}')
 STOP_WORDS = {'the', 'a', 'an', 'and', 'or', 'of', 'to', 'is', 'are',
               've', 'ile', 'bir', 'bu', 'da', 'de', 'icin'}
 
@@ -214,8 +217,8 @@ def render_agents(text: str, rules: list[dict[str, Any]], decisions_dir: str) ->
     return ('\n'.join(block) if not before else before + '\n\n' + '\n'.join(block)) + '\n'
 
 
-def ensure_claude_import(repo: Path, rules_file: str) -> Path | None:
-    """Makes CLAUDE.md import the rules file; returns the path it wrote, or None."""
+def claude_import(repo: Path, rules_file: str) -> str | None:
+    """CLAUDE.md's new content with an import of the rules file, or None when it needs none."""
     claude = repo / 'CLAUDE.md'
     rules_path = repo / rules_file
     # A CLAUDE.md that links to AGENTS.md already gives Claude the block.
@@ -225,9 +228,16 @@ def ensure_claude_import(repo: Path, rules_file: str) -> Path | None:
     current = read_text(claude)
     if any(existing.strip() == line for existing in current.split('\n')):
         return None
-    write_atomic(claude, f'{current.rstrip(chr(10))}\n\n{line}\n' if current.strip() else f'{line}\n')
-    return claude
+    return f'{current.rstrip(chr(10))}\n\n{line}\n' if current.strip() else f'{line}\n'
 
+
+def ensure_claude_import(repo: Path, rules_file: str) -> Path | None:
+    """Makes CLAUDE.md import the rules file; returns the path it wrote, or None."""
+    content = claude_import(repo, rules_file)
+    if content is None:
+        return None
+    write_atomic(repo / 'CLAUDE.md', content)
+    return repo / 'CLAUDE.md'
 
 def parse_value(raw: str | None) -> Any:
     raw = (raw or '').strip()
@@ -357,12 +367,17 @@ def write_index(directory: Path, decisions: list[dict[str, Any]]) -> None:
     write_atomic(directory / INDEX_FILE, render_index(decisions))
 
 
+def history_with(current: str, line: str) -> str:
+    """RULES-HISTORY.md with one more line; a new file starts with a short header."""
+    if not current.strip():
+        current = '# Replaced project rules\n\nRules that left the AGENTS.md block, kept for the record.\n\n'
+        return f'{current}- {line.strip()}\n'
+    return f"{current.rstrip(chr(10))}\n- {line.strip()}\n"
+
+
 def append_history(directory: Path, line: str) -> None:
     path = directory / HISTORY_FILE
-    current = read_text(path)
-    if not current.strip():
-        current = '# Replaced project rules\n\nRules that left the AGENTS.md block, kept for the record.\n'
-    write_atomic(path, f"{current.rstrip(chr(10))}\n{'' if path.exists() else chr(10)}- {line.strip()}\n")
+    write_atomic(path, history_with(read_text(path), line))
 
 def glob_regex(pattern: str) -> re.Pattern[str]:
     parts = []
@@ -604,6 +619,151 @@ def pending(queue: dict[str, Any]) -> list[dict[str, Any]]:
     return sorted(waiting, key=lambda candidate: candidate.get('createdAt') or '')
 
 
+
+def git(repo: Path, *arguments: str) -> subprocess.CompletedProcess:
+    return subprocess.run(['git', '-C', str(repo), *arguments], capture_output=True, text=True, check=False)
+
+
+def repo_busy(repo: Path) -> str | None:
+    """Why the repository cannot take a commit now, or None."""
+    for name, state in BUSY_STATES.items():
+        result = git(repo, 'rev-parse', '--git-path', name)
+        if result.returncode == 0 and (repo / result.stdout.strip()).exists():
+            return f'the repository is in the middle of {state}; finish it first'
+    return None
+
+
+def relative(project: dict[str, Any], path: Path) -> str:
+    return path.relative_to(project['repo']).as_posix()
+
+
+def commit_paths(repo: Path, paths: list[Path], message: str, mode: str) -> str | None:
+    """Commits only these paths on the checked-out branch; never pushes, never skips hooks."""
+    if mode == 'none':
+        return None
+    names = [str(path) for path in paths]
+    added = git(repo, 'add', '--', *names)
+    if added.returncode != 0:
+        raise ValueError(f'git add failed: {added.stderr.strip()[:300]}')
+    committed = git(repo, 'commit', '--only', '-q', '-m', message, '--', *names)
+    if committed.returncode != 0:
+        raise ValueError(f'git commit failed: {(committed.stderr or committed.stdout).strip()[:300]}')
+    return git(repo, 'rev-parse', 'HEAD').stdout.strip()
+
+
+def apply_changes(project: dict[str, Any], changes: dict[Path, str], message: str) -> str | None:
+    """Writes the files and commits them, or changes nothing and says why.
+
+    Checks first that the repository is not mid-merge/rebase and, when committing, that none of
+    these files has uncommitted changes. A failed write or commit puts every file back.
+    """
+    repo = project['repo']
+    busy = repo_busy(repo)
+    if busy:
+        raise ValueError(f'Nothing saved: {busy}')
+    paths = sorted(changes)
+    if project['commit'] != 'none':
+        dirty = git(repo, 'status', '--porcelain', '--', *[str(path) for path in paths])
+        if dirty.returncode != 0:
+            raise ValueError(f'git status failed: {dirty.stderr.strip()[:300]}')
+        if dirty.stdout.strip():
+            names = ', '.join(line[3:] for line in dirty.stdout.splitlines())
+            raise ValueError(f'Nothing saved: {names} has uncommitted changes; commit or discard them first')
+    originals = {path: (path.read_text(encoding='utf-8') if path.exists() else None) for path in paths}
+    try:
+        for path in paths:
+            write_atomic(path, changes[path])
+        return commit_paths(repo, paths, message, project['commit'])
+    except (ValueError, OSError):
+        git(repo, 'reset', '-q', '--', *[str(path) for path in paths])
+        for path, original in originals.items():
+            if original is None:
+                path.unlink(missing_ok=True)
+            else:
+                write_atomic(path, original)
+        raise
+
+
+def used_rule_ids(project: dict[str, Any], rules: list[dict[str, Any]]) -> list[str]:
+    """Ids in the block and in the history, so a replaced id is never given out again."""
+    history = read_text(project['decisions_dir'] / HISTORY_FILE)
+    return [rule['id'] for rule in rules] + RULE_ID.findall(history)
+
+
+def today() -> str:
+    return datetime.now(timezone.utc).date().isoformat()
+
+
+def decision_title(text: str) -> str:
+    first = re.split(r'(?<=[.!?])\s', text.strip(), maxsplit=1)[0].rstrip('.!? ')
+    return first[:80].rstrip() or text.strip()[:80]
+
+
+def with_rule_block(project: dict[str, Any], changes: dict[Path, str], rules: list[dict[str, Any]]) -> None:
+    """Adds AGENTS.md with its block and the CLAUDE.md import to the changes."""
+    text = read_text(project['rules_file'])
+    changes[project['rules_file']] = render_agents(text, rules, project['decisions_dir_name'])
+    content = claude_import(project['repo'], project['rules_file_name'])
+    if content is not None:
+        changes[project['repo'] / 'CLAUDE.md'] = content
+
+
+def accept(project: dict[str, Any], candidate_id: str, as_kind: str | None, supersedes: str | None,
+           text: str | None, title: str | None) -> dict[str, Any]:
+    queue = load_queue(project['queue'])
+    candidate = find_candidate(queue, candidate_id)
+    kind = as_kind or candidate['kind']
+    text = (text or candidate['text']).strip()
+    changes: dict[Path, str] = {}
+    decisions_dir = project['decisions_dir']
+
+    if kind == 'rule':
+        if '\n' in text:
+            raise ValueError('A rule is one sentence on one line; pass --text')
+        rules = current_rules(project)
+        if supersedes and not any(rule['id'] == supersedes for rule in rules):
+            raise ValueError(f'{supersedes} is not a current rule')
+        new_id = next_id('R', used_rule_ids(project, rules), 3)
+        if supersedes:
+            old = next(rule for rule in rules if rule['id'] == supersedes)
+            rules = [rule for rule in rules if rule['id'] != supersedes]
+            history = read_text(decisions_dir / HISTORY_FILE)
+            line = f"{supersedes} → replaced by {new_id} on {today()}: {old['text']}"
+            changes[decisions_dir / HISTORY_FILE] = history_with(history, line)
+        if len(rules) + 1 > project['max_rules']:
+            raise ValueError(f"The rules block is full (maxRules {project['max_rules']}); demote a rule to a decision "
+                             'or merge two before adding one')
+        rules.append({'id': new_id, 'text': text, 'ref': None})
+        with_rule_block(project, changes, rules)
+        message = f'docs(rules): replace {supersedes} with {new_id}' if supersedes else f'docs(rules): add {new_id}'
+    else:
+        decisions = current_decisions(project)
+        if supersedes and not any(d['id'] == supersedes and d['status'] == 'active' for d in decisions):
+            raise ValueError(f'{supersedes} is not an active decision')
+        new_id = next_id('D', [d['id'] for d in decisions], 4)
+        body = text + (f"\n\nWhy: {candidate['reason']}" if candidate.get('reason') else '')
+        decision = {'id': new_id, 'title': (title or decision_title(text)).strip(), 'status': 'active',
+                    'date': today(), 'scope': candidate['scope'], 'tags': candidate['tags'],
+                    'source': candidate['source'], 'supersedes': supersedes, 'superseded_by': None, 'body': body}
+        decision['file'] = decision_file_name(decision)
+        decision['path'] = relative(project, decisions_dir / decision['file'])
+        changes[decisions_dir / decision['file']] = render_decision(decision)
+        if supersedes:
+            old = next(d for d in decisions if d['id'] == supersedes)
+            old.update(status='superseded', superseded_by=new_id)
+            changes[decisions_dir / old['file']] = render_decision(old)
+        changes[decisions_dir / INDEX_FILE] = render_index(decisions + [decision])
+        if block_bounds(read_text(project['rules_file']).split('\n')) is None:
+            # The block's pointer is how agents outside t3-orchestration find the decisions.
+            with_rule_block(project, changes, current_rules(project))
+        message = f'docs(decisions): replace {supersedes} with {new_id}' if supersedes else f'docs(decisions): add {new_id}'
+
+    commit = apply_changes(project, changes, message)
+    candidate.update(status='accepted', savedAs=new_id, answeredAt=now())
+    save_queue(project['queue'], queue)
+    return {'id': new_id, 'paths': sorted(relative(project, path) for path in changes), 'commit': commit}
+
+
 def public(decision: dict[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in decision.items() if key != 'file'}
 
@@ -661,6 +821,9 @@ def dispatch(args: argparse.Namespace) -> Any:
             candidate['answeredAt'] = now()
             save_queue(project['queue'], queue)
             return {'id': args.id, 'status': 'rejected'}
+    if args.command == 'accept':
+        with locked(project):
+            return accept(project, args.id, args.as_kind, args.supersedes, args.text, args.title)
     if args.command == 'search':
         return rank(args.text, entries(project, args.all), args.limit)
     if args.command == 'match':
@@ -684,6 +847,12 @@ def build_parser() -> argparse.ArgumentParser:
     commands.add_parser('pending', help='Candidates waiting for the user, oldest first')
     commands.add_parser('asked', help='Mark candidates as asked').add_argument('ids', nargs='+')
     commands.add_parser('reject', help='The user said no').add_argument('id')
+    accepted = commands.add_parser('accept', help='The user said yes: write the entry and commit it')
+    accepted.add_argument('id')
+    accepted.add_argument('--as', dest='as_kind', choices=sorted(KINDS))
+    accepted.add_argument('--supersedes', help='R-... or D-... this entry replaces')
+    accepted.add_argument('--text', help='Wording to save instead of the candidate text')
+    accepted.add_argument('--title', help="A decision's title (default: its first sentence)")
     search = commands.add_parser('search', help='Rules, decisions and candidates ranked for TEXT')
     search.add_argument('text')
     search.add_argument('--all', action='store_true', help='Include superseded decisions')
