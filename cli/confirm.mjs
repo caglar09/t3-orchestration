@@ -15,15 +15,21 @@ export async function confirm(context, question, { yes } = {}) {
   return /^y(es)?$/i.test(await ask(context, `${question} [y/N] `));
 }
 
-/** Reads one line from the terminal; returns "" at end of input. */
+/**
+ * Reads one line from the terminal; returns "" at end of input. One reader serves every question
+ * of a run (a second reader would lose lines the first had buffered); main() closes it.
+ */
 export async function ask(context, prompt) {
-  const reader = createInterface({ input: context.stdin, output: context.stdout, terminal: false });
-  try {
-    context.stdout.write(prompt);
-    const iterator = reader[Symbol.asyncIterator]();
-    const { value, done } = await iterator.next();
-    return done ? "" : String(value).trim();
-  } finally {
-    reader.close();
+  if (!context.lines) {
+    const reader = createInterface({ input: context.stdin, terminal: false });
+    context.lines = { reader, iterator: reader[Symbol.asyncIterator]() };
   }
+  context.stdout.write(prompt);
+  const { value, done } = await context.lines.iterator.next();
+  return done ? "" : String(value).trim();
+}
+
+export function closeInput(context) {
+  context.lines?.reader.close();
+  context.lines = null;
 }

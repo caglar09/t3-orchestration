@@ -7,6 +7,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 
+import { closeInput } from "./confirm.mjs";
 import { createContext, PLUGIN_ROOT } from "./context.mjs";
 import { UsageError } from "./errors.mjs";
 
@@ -116,6 +117,8 @@ export async function main(argv, contextOptions = {}) {
     }
     context.err(error instanceof Error ? error.message : String(error));
     return typeof error?.exitCode === "number" ? error.exitCode : 1;
+  } finally {
+    closeInput(context);
   }
 }
 
