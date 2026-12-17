@@ -20,6 +20,23 @@ async function codexHooked(home) {
   return config.includes(BEGIN) && hooks.includes(`"server": "${SERVER_NAME}"`);
 }
 
+/** Whether the Codex hooks and the OpenCode loader are in place (self-update reinstalls those). */
+export async function installedProviders(context) {
+  let settings = null;
+  try {
+    settings = await readSettings(context);
+  } catch {
+    // Treated as no instance.
+  }
+  let codex = false;
+  if (instances(settings, "codex").length) {
+    const homes = await codexHomes({ settingsPath: settingsPath(context), environment: context.env });
+    codex = (await Promise.all(homes.map(codexHooked))).every(Boolean);
+  }
+  const opencode = (await read(loaderPath(configDir(context.env)))) === loaderSource(join(context.pluginRoot, "opencode", "plugin.mjs"));
+  return { codex, opencode };
+}
+
 export async function runChecks(context, { online = false } = {}) {
   const checks = [];
   const add = (check) => checks.push(check);
