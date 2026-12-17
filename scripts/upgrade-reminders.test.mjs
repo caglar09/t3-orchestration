@@ -3,6 +3,7 @@ import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { test } from "node:test";
 
@@ -106,4 +107,60 @@ test("the rules item is added only to projects with a repoPath", async () => {
   assert.equal(await readFile(join(home, "projects", "with-repo", "coordinator.md.bak"), "utf8"), old);
   assert.doesNotMatch(await readFile(join(home, "projects", "without-repo", "coordinator.md"), "utf8"), /Project rules and decisions/);
   assert.match(stdout, /without-repo\/coordinator\.md \(Project rules and decisions:…\): no repoPath, skipped/);
+});
+
+// planUpgrade / applyUpgrade: the same changes as the script, computed before anything is written.
+import { applyUpgrade, formatChange, planUpgrade } from "./upgrade-reminders.mjs";
+
+const PLUGIN_ROOT = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, "");
+const setupScript = fileURLToPath(new URL("./fixtures/upgrade-reminders-setup.mjs", import.meta.url));
+const expected = JSON.parse(await readFile(new URL("./fixtures/upgrade-reminders-output.json", import.meta.url), "utf8"));
+
+async function oldProjects() {
+  const home = await mkdtemp(join(tmpdir(), "t3o-plan-"));
+  await promisify(execFile)(process.execPath, [setupScript, home]);
+  const config = JSON.parse(await readFile(join(home, "config.json"), "utf8"));
+  return { home, projects: config.projects };
+}
+
+test("planUpgrade computes the changes and writes nothing", async () => {
+  const { home, projects } = await oldProjects();
+  const before = await readFile(join(home, "projects", "alpha", "coordinator.md"), "utf8");
+  const changes = await planUpgrade(projects[0], { home, pluginRoot: PLUGIN_ROOT });
+  assert.deepEqual(changes.map((change) => change.kind), ["item-added", "item-added", "item-added", "item-added", "file-written"]);
+  assert.equal(await readFile(join(home, "projects", "alpha", "coordinator.md"), "utf8"), before);
+  await assert.rejects(readFile(join(home, "projects", "alpha", "worker-manual.md")));
+});
+
+test("applyUpgrade writes the final text once, with the original in .bak", async () => {
+  const { home, projects } = await oldProjects();
+  const path = join(home, "projects", "alpha", "coordinator.md");
+  const before = await readFile(path, "utf8");
+  await applyUpgrade(await planUpgrade(projects[0], { home, pluginRoot: PLUGIN_ROOT }));
+  assert.equal((await readFile(path, "utf8")).replaceAll(PLUGIN_ROOT, "<PLUGIN_ROOT>"), expected.files["alpha/coordinator.md"]);
+  assert.equal(await readFile(`${path}.bak`, "utf8"), before);
+  const again = await planUpgrade(projects[0], { home, pluginRoot: PLUGIN_ROOT });
+  assert.ok(again.every((change) => change.kind === "skipped"));
+  assert.equal(again[0].reason, "already has it");
+});
+
+test("the script prints the same lines and writes the same files as before the split", async () => {
+  const { home } = await oldProjects();
+  const script = fileURLToPath(new URL("./upgrade-reminders.mjs", import.meta.url));
+  const env = { ...process.env, T3O_HOME: home };
+  const first = await promisify(execFile)(process.execPath, [script], { env });
+  assert.deepEqual(first.stdout.split("\n"), [...expected.firstRun, ""]);
+  const second = await promisify(execFile)(process.execPath, [script], { env });
+  assert.deepEqual(second.stdout.trimEnd().split("\n"), expected.secondRun);
+  for (const [file, text] of Object.entries(expected.files)) {
+    assert.equal((await readFile(join(home, "projects", file), "utf8")).replaceAll(PLUGIN_ROOT, "<PLUGIN_ROOT>"), text, file);
+  }
+});
+
+test("formatChange words a dry run as what would happen", () => {
+  const change = { kind: "item-added", label: "a/coordinator.md (X…)", file: "coordinator.md" };
+  assert.equal(formatChange(change), "a/coordinator.md (X…): item added (backup: coordinator.md.bak)");
+  assert.equal(formatChange(change, { dryRun: true }), "a/coordinator.md (X…): item to add");
+  assert.equal(formatChange({ kind: "file-written", label: "a/worker-manual.md" }, { dryRun: true }), "a/worker-manual.md: to write");
+  assert.equal(formatChange({ kind: "skipped", label: "a/x", reason: "no memory, skipped" }), "a/x: no memory, skipped");
 });

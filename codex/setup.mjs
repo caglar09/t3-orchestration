@@ -24,8 +24,8 @@ import { readEndpoint, readToken, t3Home, tokenPath, withT3 } from "./t3-client.
 
 const run = promisify(execFile);
 const SERVER_PATH = join(dirname(fileURLToPath(import.meta.url)), "server.mjs");
-const SERVER_NAME = "t3o";
-const BEGIN = "# >>> t3-orchestration (managed by codex/setup.mjs) >>>";
+export const SERVER_NAME = "t3o";
+export const BEGIN = "# >>> t3-orchestration (managed by codex/setup.mjs) >>>";
 const END = "# <<< t3-orchestration <<<";
 const HOOK_TIMEOUT_SEC = 10;
 

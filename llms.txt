@@ -19,9 +19,9 @@ Repositories:
 
 ## Install
 
-1. `git clone https://github.com/caglar09/t3-orchestration.git`
-2. Claude: add `--plugin-dir <absolute path>` to the Claude provider's launch arguments in T3 Code. Codex: run `node codex/setup.mjs install` and trust the two `t3o` hooks.
-3. In a new thread of the project, run `/t3-orchestration:setup` (Claude) or ask the thread to read and follow `skills/setup/SKILL.md`.
+1. `git clone https://github.com/caglar09/t3-orchestration.git`, then in the clone `npm install && npm link` for the `t3o` command (`t3o doctor`, `t3o install`, `t3o init`, `t3o upgrade`, `t3o self-update`).
+2. `t3o install`, or by hand: Claude: add `--plugin-dir <absolute path>` to the Claude provider's launch arguments in T3 Code. Codex: run `node codex/setup.mjs install` and trust the two `t3o` hooks.
+3. In the project's folder, `t3o init`; or in a new thread of the project, run `/t3-orchestration:setup` (Claude) or ask the thread to read and follow `skills/setup/SKILL.md`.
 
 ## Docs
 
