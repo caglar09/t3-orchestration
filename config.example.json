@@ -7,7 +7,9 @@
       "coordinatorThreadId": "<coordinator thread id>",
       "memoryThreadId": "<memory thread id, or null>",
       "excludedThreadIds": ["<setup thread id>"],
-      "libraryPath": "/absolute/path/to/.t3-orchestration/projects/my-app/library"
+      "libraryPath": "/absolute/path/to/.t3-orchestration/projects/my-app/library",
+      "repoPath": "/absolute/path/to/my-app",
+      "capture": { "rulesFile": "AGENTS.md", "decisionsDir": "docs/decisions", "maxRules": 40, "commit": "current-branch" }
     }
   ]
 }

@@ -14,6 +14,7 @@ Repositories:
 - Codex: a `t3o` stdio MCP server (`codex/server.mjs`) and two `mcp_tool` hooks (`UserPromptSubmit` → `prompt_context`, `Stop` → `turn_stop`). The thread is identified by `T3CODE_THREAD_ID`, which T3 sets for each Codex thread's stdio MCP servers; T3 is read with a local `mcp-client` token issued by `t3 auth session issue`.
 - Signals are queued, one per answer, with no automatic loop.
 - Several accounts: `scripts/accounts.mjs` reads each T3 Claude and Codex instance's plan usage (Claude Agent SDK; `codex app-server` `account/rateLimits/read`; no prompt sent) and recommends the emptiest account that can still work before each worker launch.
+- Project rules and decisions: `scripts/rules.py` lets the coordinator save the user's lasting rules into the target repository's `AGENTS.md` (managed block, 40 rules at most, imported by `CLAUDE.md`) and decisions into `docs/decisions/` (scoped by path), after a one-line yes; committed on the current branch, never pushed. BM25 search, no vector database.
 - Long-term memory: `scripts/memory.py` (SQLite notes, publish, supersedes, revision-checked state) driven by a T3 scheduled task in a Claude or Codex memory thread.
 
 ## Install
