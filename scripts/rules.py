@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -356,6 +357,81 @@ def append_history(directory: Path, line: str) -> None:
         current = '# Replaced project rules\n\nRules that left the AGENTS.md block, kept for the record.\n'
     write_atomic(path, f"{current.rstrip(chr(10))}\n{'' if path.exists() else chr(10)}- {line.strip()}\n")
 
+def glob_regex(pattern: str) -> re.Pattern[str]:
+    parts = []
+    index = 0
+    while index < len(pattern):
+        if pattern.startswith('**/', index):
+            parts.append('(?:.*/)?')
+            index += 3
+        elif pattern.startswith('**', index):
+            parts.append('.*')
+            index += 2
+        elif pattern[index] == '*':
+            parts.append('[^/]*')
+            index += 1
+        elif pattern[index] == '?':
+            parts.append('[^/]')
+            index += 1
+        else:
+            parts.append(re.escape(pattern[index]))
+            index += 1
+    return re.compile(''.join(parts))
+
+
+def clean_path(path: str) -> str:
+    path = path.strip().replace('\\', '/')
+    while path.startswith('./'):
+        path = path[2:]
+    return path
+
+
+def glob_match(pattern: str, path: str) -> bool:
+    """Repository-relative POSIX paths: `**` any depth, `*` within a segment, `?` one character.
+
+    A pattern ending in `/` matches everything below it; a path ending in `/` is a folder and
+    matches the patterns that point inside it.
+    """
+    pattern, path = clean_path(pattern), clean_path(path)
+    if not pattern or not path:
+        return False
+    if pattern.endswith('/'):
+        pattern += '**'
+    if path.endswith('/'):
+        folder = path
+        literal = re.split(r'[*?]', pattern, maxsplit=1)[0]
+        if literal.startswith(folder):
+            return True
+        path = folder.rstrip('/')
+    if pattern.endswith('/**') and path == pattern[:-3]:
+        return True
+    return glob_regex(pattern).fullmatch(path) is not None
+
+
+def rank(query: str, docs: list[dict[str, Any]], limit: int) -> list[dict[str, Any]]:
+    """Okapi BM25 (k1 1.2, b 0.75) over each document's `search` text; drops documents scoring 0."""
+    query_tokens = list(dict.fromkeys(tokens(query)))
+    corpus = [tokens(doc.get('search', doc.get('text', ''))) for doc in docs]
+    if not query_tokens or not corpus:
+        return []
+    count = len(corpus)
+    average = sum(len(words) for words in corpus) / count or 1
+    frequency = {token: sum(1 for words in corpus if token in words) for token in query_tokens}
+    ranked = []
+    for doc, words in zip(docs, corpus):
+        score = 0.0
+        for token in query_tokens:
+            occurrences = words.count(token)
+            if not occurrences:
+                continue
+            idf = math.log(1 + (count - frequency[token] + 0.5) / (frequency[token] + 0.5))
+            score += idf * occurrences * 2.2 / (occurrences + 1.2 * (0.25 + 0.75 * len(words) / average))
+        if score > 0:
+            ranked.append({**{key: value for key, value in doc.items() if key != 'search'}, 'score': round(score, 3)})
+    ranked.sort(key=lambda entry: -entry['score'])
+    return ranked[:limit]
+
+
 def read_payload() -> Any:
     raw = sys.stdin.read(65537)
     if len(raw) > 65536:
@@ -375,6 +451,34 @@ def current_decisions(project: dict[str, Any], include_inactive: bool = True) ->
     return decisions if include_inactive else [d for d in decisions if d['status'] == 'active']
 
 
+
+def entries(project: dict[str, Any], include_inactive: bool = False) -> list[dict[str, Any]]:
+    """Everything search looks at: rules, decisions (active unless asked) and waiting candidates."""
+    found = [{'id': rule['id'], 'kind': 'rule', 'text': rule['text'], 'scope': [], 'search': rule['text']}
+             for rule in current_rules(project)]
+    for decision in current_decisions(project, include_inactive):
+        found.append({'id': decision['id'], 'kind': 'decision', 'text': decision['title'], 'scope': decision['scope'],
+                      'path': decision['path'], 'status': decision['status'],
+                      'search': ' '.join([decision['title'], decision['body'], *decision['tags']])})
+    return found
+
+
+def matching_decisions(project: dict[str, Any], paths: list[str]) -> list[dict[str, Any]]:
+    return [{'id': d['id'], 'title': d['title'], 'path': d['path'], 'scope': d['scope']}
+            for d in current_decisions(project, include_inactive=False)
+            if any(glob_match(pattern, path) for pattern in d['scope'] for path in paths)]
+
+
+def recall(fixture: Path) -> dict[str, Any]:
+    data = json.loads(fixture.read_text(encoding='utf-8'))
+    docs = [{'id': entry['id'], 'kind': entry['kind'], 'text': entry['text'], 'search': entry['text']}
+            for entry in data['entries']]
+    misses = [item['query'] for item in data['queries']
+              if item['expected'] not in [hit['id'] for hit in rank(item['query'], docs, 3)]]
+    total = len(data['queries'])
+    return {'top3': round((total - len(misses)) / total, 4) if total else 0.0, 'misses': misses}
+
+
 def public(decision: dict[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in decision.items() if key != 'file'}
 
@@ -388,6 +492,11 @@ def status(project: dict[str, Any]) -> dict[str, Any]:
 
 
 def dispatch(args: argparse.Namespace) -> Any:
+    if args.command == 'glob-test':
+        payload = read_payload()
+        return {'match': glob_match(payload['pattern'], payload['path'])}
+    if args.command == 'recall':
+        return recall(Path(args.fixture))
     if args.command == 'next-id-test':
         payload = read_payload()
         return {'id': next_id(payload['prefix'], payload['existing'], payload['width'])}
@@ -407,6 +516,10 @@ def dispatch(args: argparse.Namespace) -> Any:
         return {'ok': True}
     if args.command == 'decisions':
         return [public(d) for d in current_decisions(project, include_inactive=args.all)]
+    if args.command == 'search':
+        return rank(args.text, entries(project, args.all), args.limit)
+    if args.command == 'match':
+        return matching_decisions(project, args.paths)
     if args.command == 'write-decision-test':
         decision = read_payload()
         directory = project['decisions_dir']
@@ -422,12 +535,20 @@ def build_parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest='command', required=True, metavar='COMMAND')
     commands.add_parser('status', help='Configured paths and counts')
     commands.add_parser('rules', help='The rules in the managed block')
+    search = commands.add_parser('search', help='Rules, decisions and candidates ranked for TEXT')
+    search.add_argument('text')
+    search.add_argument('--all', action='store_true', help='Include superseded decisions')
+    search.add_argument('--limit', type=int, default=5)
+    commands.add_parser('match', help='Active decisions whose scope matches any of the paths').add_argument(
+        '--paths', nargs='+', required=True)
+    commands.add_parser('recall', help='Top-3 recall of search on a fixture file').add_argument('fixture')
     commands.add_parser('decisions', help='Active decisions (--all: superseded too)').add_argument('--all', action='store_true')
     # Debug and test commands, hidden from --help.
     commands.add_parser('normalize').add_argument('text')
     commands.add_parser('render-test')
     commands.add_parser('write-decision-test')
     commands.add_parser('next-id-test')
+    commands.add_parser('glob-test')
     return parser
 
 

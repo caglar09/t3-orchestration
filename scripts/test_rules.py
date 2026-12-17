@@ -197,5 +197,56 @@ class RulesTest(unittest.TestCase):
         self.assertIn('0002-x.md', self.refuse('decisions'))
         self.assertEqual((self.repo / 'docs/decisions/0002-x.md').read_text(), weird)
 
+    # Task 4: search (BM25) and scope matching
+
+    def add_rule(self, rule_id: str, text: str, ref: str | None = None) -> None:
+        rules = self.succeed('rules') + [{'id': rule_id, 'text': text, 'ref': ref}]
+        self.succeed('render-test', payload={'rules': rules})
+
+    def add_decision(self, decision_id: str, **changes: object) -> None:
+        number = int(decision_id.split('-')[1])
+        self.succeed('write-decision-test', payload=self.decision(
+            id=decision_id, title=changes.pop('title', f'Decision {number}'), **changes))
+
+    def test_glob_match(self) -> None:
+        cases = [('src/billing/**', 'src/billing/a/b.ts', True), ('src/billing/**', 'src/billingx/a.ts', False),
+                 ('src/billing/**', 'src/billing', True), ('src/billing/**', 'src/billing/', True),
+                 ('src/*.ts', 'src/a.ts', True), ('src/*.ts', 'src/a/b.ts', False),
+                 ('docs/', 'docs/x/y.md', True), ('**/*.sql', 'db/m/001.sql', True),
+                 ('**/*.sql', '001.sql', True), ('src/?.ts', 'src/a.ts', True), ('src/?.ts', 'src/ab.ts', False),
+                 ('src/billing/**', 'src/', True), ('src/billing/**', './src/billing/x.ts', True),
+                 ('a.b/**', 'axb/c', False)]
+        for pattern, path, expected in cases:
+            self.assertEqual(self.succeed('glob-test', payload={'pattern': pattern, 'path': path})['match'], expected, (pattern, path))
+
+    def test_match_returns_only_active_decisions_in_scope(self) -> None:
+        self.add_decision('D-0001', scope=['src/billing/**'])
+        self.add_decision('D-0002', scope=['src/auth/**'])
+        self.add_decision('D-0003', scope=['src/billing/**'], status='superseded', superseded_by='D-0001')
+        self.add_decision('D-0004', scope=[])
+        found = self.succeed('match', '--paths', 'src/billing/invoice.ts', 'README.md')
+        self.assertEqual([d['id'] for d in found], ['D-0001'])
+        self.assertEqual(found[0]['path'], 'docs/decisions/0001-decision-1.md')
+        self.assertEqual([d['id'] for d in self.succeed('match', '--paths', 'src/')], ['D-0001', 'D-0002'])
+
+    def test_search_finds_turkish_text_whatever_the_casing(self) -> None:  # Review Focus 1
+        self.add_rule('R-001', 'Tarihler UTC olarak saklanır, İstanbul saatiyle gösterilir.')
+        self.add_rule('R-002', 'Use pnpm, never npm.')
+        self.add_decision('D-0001', title='Billing uses monthly invoices', scope=[])
+        self.assertEqual(self.succeed('search', 'ISTANBUL utc')[0]['id'], 'R-001')
+        top = self.succeed('search', 'monthly invoices')[0]
+        self.assertEqual((top['id'], top['kind'], top['path']), ('D-0001', 'decision', 'docs/decisions/0001-billing-uses-monthly-invoices.md'))
+        self.assertEqual(self.succeed('search', 'nothing like this'), [])
+
+    def test_search_skips_superseded_decisions_unless_asked(self) -> None:
+        self.add_decision('D-0001', title='Usage based billing', status='superseded', superseded_by='D-0002', scope=[])
+        self.assertEqual(self.succeed('search', 'usage billing'), [])
+        self.assertEqual([e['id'] for e in self.succeed('search', 'usage billing', '--all')], ['D-0001'])
+
+    def test_recall_fixture_does_not_regress(self) -> None:
+        result = self.succeed('recall', str(FIXTURE))
+        baseline = json.loads(FIXTURE.read_text())['baseline']
+        self.assertGreaterEqual(result['top3'], baseline, result['misses'])
+
 if __name__ == '__main__':
     unittest.main()
