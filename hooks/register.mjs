@@ -101,6 +101,37 @@ async function currentScope($) {
   return scope ? { ...scope, directory, threadId: configuration.threadId, title: page.thread.title } : null;
 }
 
+/**
+ * The line added to the coordinator's reminder while rule or decision candidates wait for the
+ * user (scripts/rules.py). Counts pending candidates not asked about yet; returns null for none,
+ * or for a queue it cannot read, so a broken file never changes the reminder.
+ */
+export function pendingRulesLine(queueText) {
+  let queue;
+  try {
+    queue = JSON.parse(queueText);
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(queue?.candidates)) return null;
+  const count = queue.candidates.filter((candidate) => candidate?.status === "pending" && !candidate.askedAt).length;
+  if (count === 0) return null;
+  return `[T3O_RULES_PENDING] ${count} rule or decision candidate${count === 1 ? "" : "s"} wait for the user's answer. ` +
+    `Ask about them once, at the end of your reply (see "Project rules and decisions").`;
+}
+
+async function withPendingRules($, scope, context) {
+  if (scope.role !== "coordinator") return context;
+  try {
+    const path = `${scope.directory}/projects/${scope.project.name}/rule-candidates.json`;
+    if (!(await $.fs.exists(path))) return context;
+    const line = pendingRulesLine(await $.fs.read(path));
+    return line ? `${context}\n\n${line}` : context;
+  } catch {
+    return context;
+  }
+}
+
 /** Short on purpose: it is read by the user in T3's queue and the coordinator's rules live in its reminder. */
 export function signalMessage(threadId, title) {
   const name = displayTitle(title) ?? "Worker thread";
@@ -125,6 +156,7 @@ export function register(on) {
       const scope = await currentScope($);
       if (scope) {
         context = await $.fs.read(`${scope.directory}/projects/${scope.project.name}/${scope.role}.md`);
+        context = await withPendingRules($, scope, context);
       }
     } catch {
       // A missing config or T3 connection must not affect an unrelated session or block a prompt.

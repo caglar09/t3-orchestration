@@ -4,7 +4,8 @@
  * touching what the user wrote:
  * - adds the coordinator items that older reminders lack (the "Project memory" item, only for
  *   projects with a library, the item on workers of other providers, and the item that ends the
- *   turn after a launch instead of waiting);
+ *   turn after a launch instead of waiting, and the "Project rules and decisions" item, only for
+ *   projects with a `repoPath`);
  * - writes `worker-manual.md`, the reminder the coordinator pastes into workers on providers the
  *   plugin cannot reach (Antigravity, OpenCode), filled in with the rules of the existing
  *   `worker.md`.
@@ -22,6 +23,7 @@ const PLUGIN_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const MEMORY_MARKER = "- Project memory:";
 const OTHER_PROVIDER_MARKER = "- A worker on a provider other than";
 const NO_WAIT_MARKER = "- After launching or messaging a worker, end your turn";
+const PROJECT_RULES_MARKER = "- Project rules and decisions:";
 const RULES_HEADING = "Project rules:";
 // Each item goes right before its anchor line, as in the templates.
 // Only the coordinator reads the library; workers get the notes that apply in their brief.
@@ -29,6 +31,8 @@ const ITEMS = [
   { file: "coordinator.md", marker: MEMORY_MARKER, anchor: "- An ended turn", needsLibrary: true },
   { file: "coordinator.md", marker: OTHER_PROVIDER_MARKER, anchor: "- A message ending with [T3O_SIGNAL_V1]" },
   { file: "coordinator.md", marker: NO_WAIT_MARKER, anchor: "- A message ending with [T3O_SIGNAL_V1]" },
+  // Rule capture writes into the target repository, so it needs the project's repoPath.
+  { file: "coordinator.md", marker: PROJECT_RULES_MARKER, anchor: "- An ended turn", needsRepo: true },
 ];
 
 function fill(text, values) {
@@ -96,10 +100,14 @@ async function readOrNull(path) {
 }
 
 async function upgradeItems(project, directory, values) {
-  for (const { file, marker, anchor, needsLibrary } of ITEMS) {
+  for (const { file, marker, anchor, needsLibrary, needsRepo } of ITEMS) {
     const label = `${project.name}/${file} (${marker.slice(2)}…)`;
     if (needsLibrary && !project.libraryPath) {
       console.log(`${label}: no memory, skipped`);
+      continue;
+    }
+    if (needsRepo && !project.repoPath) {
+      console.log(`${label}: no repoPath, skipped`);
       continue;
     }
     const path = join(directory, file);

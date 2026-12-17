@@ -29,6 +29,14 @@
   (`show <id>` for a note's body). Put only the notes that apply in the brief, with their
   source; workers do not read the library themselves. Notes are hints: the user's latest word
   and the current code win.
+- Project rules and decisions: when the user states something that should hold for the
+  project beyond the current task (always/never, "from now on", a choice with its reason), run
+  `python3 "{{PLUGIN_ROOT}}/scripts/rules.py" --project {{PROJECT_NAME}} propose` with one
+  rewritten sentence in English, the reason and the message link. At the end of your reply, ask the user
+  once, in one line, whether to save it as a project rule or decision, naming any similar or
+  replaced entry it returned; then `asked <id>`. Save only on their yes (`accept <id>`), `reject`
+  on no. A one-off instruction for this task is not a rule. Before briefing a worker, add the
+  decisions from `match --paths <files>` (or `search`) to the brief, 5 at most.
 - An ended turn is not finished work, and finished work is not a proven delivery.
 
 Project rules:

@@ -67,7 +67,7 @@ class RulesTest(unittest.TestCase):
 **Interfaces:**
 - Produces: `config_home() -> Path`; `load_project(home: Path, name: str) -> dict` with keys `name, repo (Path), rules_file (Path), decisions_dir (Path), max_rules (int), commit (str), queue (Path), lock (Path)`; `normalize(text: str) -> str`; `fingerprint(text: str) -> str` (sha256 hex of `normalize`); `tokens(text: str) -> list[str]`; CLI `--project NAME status` → `{"repo", "rulesFile", "decisionsDir", "rules": int, "decisions": int, "pending": int}` (counts 0 until later tasks add them).
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_status_reports_the_configured_paths(self):
@@ -90,20 +90,20 @@ def test_turkish_casing_normalizes_to_one_fingerprint(self):  # Review Focus 1
 
 `normalize TEXT` is a debug command that prints `{"normalized", "fingerprint", "tokens"}`.
 
-- [ ] **Step 2: Run to verify failure**
+- [x] **Step 2: Run to verify failure**
 
 Run: `python3 scripts/test_rules.py -v`
 Expected: FAIL (script missing).
 
-- [ ] **Step 3: Implement `load_project`, `normalize`, `fingerprint`, `tokens` and the CLI skeleton in `scripts/rules.py`**
+- [x] **Step 3: Implement `load_project`, `normalize`, `fingerprint`, `tokens` and the CLI skeleton in `scripts/rules.py`**
 
 `normalize`: replace `İ`→`i`, `I`→`i`, `ı`→`i` first (so Turkish and English casing agree), then `casefold()`, `unicodedata.normalize('NFKD')`, drop combining marks, replace every non-alphanumeric run with one space, strip. `tokens`: `normalize(text).split()` minus a short stop list (`the a an and or of to is are ve ile bir bu da de için`). Missing `repoPath`, a non-existent path, or a path that is not a git work tree (`git -C <repo> rev-parse --is-inside-work-tree`) raises `ValueError` naming `repoPath`. `capture` values override the defaults; `maxRules` must be an int 1–200 and `commit` one of `current-branch`, `none`.
 
-- [ ] **Step 4: Run to verify pass**
+- [x] **Step 4: Run to verify pass**
 
 Run: `python3 scripts/test_rules.py -v` → PASS
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add scripts/rules.py scripts/test_rules.py
@@ -122,7 +122,7 @@ git commit -m "rules: project config, normalization and fingerprint"
 - Consumes: `load_project` (Task 1).
 - Produces: `parse_rules(text: str) -> list[dict]` (`{"id", "text", "ref"}`, `ref` is the trailing `(D-NNNN)` or `None`; raises `ValueError` on a lone marker or a duplicate id); `render_agents(text: str, rules: list[dict], decisions_dir: str) -> str` (replaces the block, or appends it with one blank line before when absent; text outside markers unchanged); `ensure_claude_import(repo: Path, rules_file: str) -> Path | None` (returns the path it wrote, or `None` when already imported); CLI `rules` → list of parsed rules.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_block_is_appended_and_outside_text_is_kept(self):
@@ -152,13 +152,13 @@ def test_claude_md_imports_agents_md_once(self):
 
 `render-test` is a test-only command (hidden from `--help`) that runs `render_agents` + `ensure_claude_import` on the payload's rules and writes the files; Task 6 replaces its use with `accept`.
 
-- [ ] **Step 2: Run to verify failure** — `python3 scripts/test_rules.py -v` → FAIL
-- [ ] **Step 3: Implement `parse_rules`, `render_agents`, `ensure_claude_import`**
+- [x] **Step 2: Run to verify failure** — `python3 scripts/test_rules.py -v` → FAIL
+- [x] **Step 3: Implement `parse_rules`, `render_agents`, `ensure_claude_import`**
 
 Block layout exactly as in the spec ("Storage in the target repository"). Rule line regex: `^- (R-\d{3,}): (.+?)(?: \((D-\d{4,})\))?$`. Non-matching lines inside the block other than the heading, blank lines and the decisions pointer raise `ValueError`. File writes go through `write_atomic` (copy `memory.py`'s).
 
-- [ ] **Step 4: Run to verify pass** — PASS
-- [ ] **Step 5: Commit** — `git commit -m "rules: AGENTS.md managed block and CLAUDE.md import"`
+- [x] **Step 4: Run to verify pass** — PASS
+- [x] **Step 5: Commit** — `git commit -m "rules: AGENTS.md managed block and CLAUDE.md import"`
 
 ---
 
@@ -171,7 +171,7 @@ Block layout exactly as in the spec ("Storage in the target repository"). Rule l
 **Interfaces:**
 - Produces: `parse_decision(text: str) -> dict` (keys `id, title, status, date, scope (list), tags (list), source, supersedes, superseded_by, body`); `render_decision(d: dict) -> str`; `list_decisions(directory: Path) -> list[dict]` (adds `path`; skips `README.md` and `RULES-HISTORY.md`); `next_id(prefix: str, existing: list[str], width: int) -> str`; `slug(title: str) -> str` (`normalize`, spaces → `-`, max 50 chars); `write_index(directory: Path, decisions: list[dict]) -> None`; `append_history(directory: Path, line: str) -> None`; CLI `decisions [--all]`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_decision_round_trip_and_index(self):
@@ -200,10 +200,10 @@ def test_frontmatter_outside_the_subset_is_reported_not_rewritten(self):
 
 Index layout: `# Decisions`, a generated-file notice, `## Active` with one line per active decision as asserted, `## Superseded` with `- D-0003 → D-0012: <title>`.
 
-- [ ] **Step 2: Run to verify failure** — FAIL
-- [ ] **Step 3: Implement the decision functions** (frontmatter subset: `key: value` scalars, `key: [a, b]` inline lists, `null`/empty → `None`)
-- [ ] **Step 4: Run to verify pass** — PASS
-- [ ] **Step 5: Commit** — `git commit -m "rules: decision files, generated index and rules history"`
+- [x] **Step 2: Run to verify failure** — FAIL
+- [x] **Step 3: Implement the decision functions** (frontmatter subset: `key: value` scalars, `key: [a, b]` inline lists, `null`/empty → `None`)
+- [x] **Step 4: Run to verify pass** — PASS
+- [x] **Step 5: Commit** — `git commit -m "rules: decision files, generated index and rules history"`
 
 ---
 
@@ -218,7 +218,7 @@ Index layout: `# Decisions`, a generated-file notice, `## Active` with one line 
 - Consumes: `tokens` (Task 1), `parse_rules` (Task 2), `list_decisions` (Task 3).
 - Produces: `entries(project: dict, include_inactive: bool) -> list[dict]` (`{"id", "kind": "rule"|"decision"|"candidate", "text", "scope"}`; decision text = title + body; pending candidates included with `kind: "candidate"`); `rank(query: str, docs: list[dict], limit: int) -> list[dict]` (adds `score`, BM25 k1=1.2 b=0.75, drops score 0); `glob_match(pattern: str, path: str) -> bool` (`**` any depth, `*` within a segment, `?` one char, repo-relative POSIX paths, a pattern ending in `/` matches everything below); CLI `search TEXT [--all] [--limit N]` (default 5), `match --paths P...` → active decisions whose scope matches any path, ordered by id, `recall FILE` → `{"top3": float, "misses": [query]}`. No stemming: Turkish suffixes ("saatiyle" vs "saati") do not match; the fixture measures that cost.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_glob_match(self):
@@ -245,13 +245,13 @@ def test_recall_fixture_does_not_regress(self):
 
 `add_rule` / `add_decision` are test helpers that write through `render-test` / `write-decision-test`. `recall FILE` loads the fixture's `entries` into a temp repo-less corpus and prints `{"top3": <fraction>, "misses": [...]}`.
 
-- [ ] **Step 2: Run to verify failure** — FAIL
-- [ ] **Step 3: Implement `entries`, `rank`, `glob_match` and the commands; write the fixture**
+- [x] **Step 2: Run to verify failure** — FAIL
+- [x] **Step 3: Implement `entries`, `rank`, `glob_match` and the commands; write the fixture**
 
 Fixture: 30 entries (rules and decisions, Turkish and English) and 30 queries, each with its expected id; about a third are same-language paraphrases and a fifth cross-language. Run `recall` once and set `baseline` to the measured `top3` rounded down to 2 decimals. Write the measured value in the commit message.
 
-- [ ] **Step 4: Run to verify pass** — PASS
-- [ ] **Step 5: Commit** — `git commit -m "rules: BM25 search, scope matching, recall fixture (top3 = <measured>)"`
+- [x] **Step 4: Run to verify pass** — PASS
+- [x] **Step 5: Commit** — `git commit -m "rules: BM25 search, scope matching, recall fixture (top3 = <measured>)"`
 
 ---
 
@@ -269,7 +269,7 @@ Fixture: 30 entries (rules and decisions, Turkish and English) and 30 queries, e
   - `asked ID...` → sets `askedAt` (ISO UTC) on each; `{"asked": n}`.
   - `reject ID` → `status: "rejected"`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_propose_returns_similar_entries_and_refuses_exact_duplicates(self):
@@ -299,10 +299,10 @@ def test_a_corrupt_queue_is_reported_and_kept(self):  # Review Focus 5
     self.assertEqual(self.queue_path.read_text(), '{not json')
 ```
 
-- [ ] **Step 2: Run to verify failure** — FAIL
-- [ ] **Step 3: Implement the queue functions and commands** (every command that reads or writes the queue runs inside `locked`)
-- [ ] **Step 4: Run to verify pass** — PASS
-- [ ] **Step 5: Commit** — `git commit -m "rules: candidate queue with dedupe and lock"`
+- [x] **Step 2: Run to verify failure** — FAIL
+- [x] **Step 3: Implement the queue functions and commands** (every command that reads or writes the queue runs inside `locked`)
+- [x] **Step 4: Run to verify pass** — PASS
+- [x] **Step 5: Commit** — `git commit -m "rules: candidate queue with dedupe and lock"`
 
 ---
 
@@ -318,7 +318,7 @@ def test_a_corrupt_queue_is_reported_and_kept(self):  # Review Focus 5
 
 Order inside `accept`, all under `locked`: check `repo_busy`; check that every path it will write has no uncommitted change (`git status --porcelain -- <paths>` empty); compute the new files in memory; write; regenerate the index; commit. Any failure before the write changes nothing; a failed commit restores the written files from `HEAD` (`git checkout -- <paths>`, and deletes files that are new) and leaves the candidate pending.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_accepting_a_rule_writes_the_block_and_commits_only_those_files(self):
@@ -362,15 +362,15 @@ def test_a_busy_or_dirty_repository_changes_nothing(self):  # Review Focus 3
     self.assertEqual(self.succeed('pending')[0]['id'], cid)
 ```
 
-- [ ] **Step 2: Run to verify failure** — FAIL
-- [ ] **Step 3: Implement `repo_busy`, `commit_paths`, `accept`**
+- [x] **Step 2: Run to verify failure** — FAIL
+- [x] **Step 3: Implement `repo_busy`, `commit_paths`, `accept`**
 
 The test-only commands of Tasks 1–4 (`normalize`, `render-test`, `write-decision-test`, `next-id-test`, `glob-test`) stay, hidden from `--help` with `argparse.SUPPRESS`; the `accept_rule` / `accept_decision` test helpers use `propose` + `accept`. A rule accept writes only `AGENTS.md` (and `CLAUDE.md` when needed); the decisions index and `RULES-HISTORY.md` are written only when a decision is added or replaced, or a rule is replaced.
 
 `commit_paths` uses `git -C <repo> add -- <paths>` then `git -C <repo> commit --only -m <message> -- <paths>`; it never passes `--no-verify` and never pushes. A rule accepted `--as decision` (or the reverse) uses the candidate's text; `--title` sets a decision's title (default: the text up to the first period, max 80 chars).
 
-- [ ] **Step 4: Run to verify pass** — PASS
-- [ ] **Step 5: Commit** — `git commit -m "rules: accept with supersede, rule cap and scoped commit"`
+- [x] **Step 4: Run to verify pass** — PASS
+- [x] **Step 5: Commit** — `git commit -m "rules: accept with supersede, rule cap and scoped commit"`
 
 ---
 
@@ -385,7 +385,7 @@ The test-only commands of Tasks 1–4 (`normalize`, `render-test`, `write-decisi
 
 Lint checks: block parse errors; rule count above `maxRules`; duplicate decision ids; frontmatter outside the subset; `supersedes`/`superseded_by` pointing to a missing id or not mirrored; `README.md` differing from what `write_index` would produce; a rule `ref` to a missing decision; `CLAUDE.md` without the import.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_lint_is_clean_after_accepts_and_flags_hand_breakage(self):
@@ -404,10 +404,10 @@ def test_demote_moves_a_rule_to_a_scoped_decision(self):
     self.assertEqual([d['id'] for d in self.succeed('match', '--paths', 'src/importer/a.py')], ['D-0001'])
 ```
 
-- [ ] **Step 2: Run to verify failure** — FAIL
-- [ ] **Step 3: Implement `lint` and `demote`** (`demote` follows `accept`'s busy/dirty checks and rollback)
-- [ ] **Step 4: Run to verify pass** — PASS
-- [ ] **Step 5: Commit** — `git commit -m "rules: lint and demote"`
+- [x] **Step 2: Run to verify failure** — FAIL
+- [x] **Step 3: Implement `lint` and `demote`** (`demote` follows `accept`'s busy/dirty checks and rollback)
+- [x] **Step 4: Run to verify pass** — PASS
+- [x] **Step 5: Commit** — `git commit -m "rules: lint and demote"`
 
 ---
 
@@ -423,7 +423,7 @@ def test_demote_moves_a_rule_to_a_scoped_decision(self):
   `[T3O_RULES_PENDING] ${n} rule or decision candidate${n === 1 ? "" : "s"} wait for the user's answer. Ask about them once, at the end of your reply (see "Project rules and decisions").`
   Claude `prompt.submit` and Codex `promptContext` append it after the reminder, separated by `\n\n`, for the coordinator role only.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```js
 // hooks/register.test.mjs
@@ -450,16 +450,16 @@ test("promptContext appends the pending line for the coordinator and survives a 
 
 The Claude harness in `hooks/register.test.mjs` needs `fs.exists` to answer per path (config, queue) instead of the single `config !== null`; extend `harness()` with an optional `files` map.
 
-- [ ] **Step 2: Run to verify failure**
+- [x] **Step 2: Run to verify failure**
 
 Run: `node --test hooks/*.test.mjs codex/test/*.test.mjs` → FAIL
 
-- [ ] **Step 3: Implement `pendingRulesLine` and the two call sites** (read errors are caught; the reminder is returned unchanged)
-- [ ] **Step 4: Run the whole JS suite**
+- [x] **Step 3: Implement `pendingRulesLine` and the two call sites** (read errors are caught; the reminder is returned unchanged)
+- [x] **Step 4: Run the whole JS suite**
 
 Run: `node --test hooks/*.test.mjs scripts/*.test.mjs codex/test/*.test.mjs opencode/test/*.test.mjs` → PASS (OpenCode inherits through `promptContext`; its tests must still pass unchanged)
 
-- [ ] **Step 5: Commit** — `git commit -m "hooks: tell the coordinator when rule candidates wait"`
+- [x] **Step 5: Commit** — `git commit -m "hooks: tell the coordinator when rule candidates wait"`
 
 ---
 
@@ -486,7 +486,7 @@ The template item, inserted before `- An ended turn`, worded exactly:
   decisions from `match --paths <files>` (or `search`) to the brief, 5 at most.
 ```
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 ```js
 test("the rules item is added only to projects with a repoPath", async () => {
@@ -496,10 +496,10 @@ test("the rules item is added only to projects with a repoPath", async () => {
 });
 ```
 
-- [ ] **Step 2: Run to verify failure** — `node --test scripts/upgrade-reminders.test.mjs` → FAIL
-- [ ] **Step 3: Add the template item and the `needsRepo` handling**
-- [ ] **Step 4: Run to verify pass** — PASS
-- [ ] **Step 5: Commit** — `git commit -m "coordinator reminder: project rules and decisions item"`
+- [x] **Step 2: Run to verify failure** — `node --test scripts/upgrade-reminders.test.mjs` → FAIL
+- [x] **Step 3: Add the template item and the `needsRepo` handling**
+- [x] **Step 4: Run to verify pass** — PASS
+- [x] **Step 5: Commit** — `git commit -m "coordinator reminder: project rules and decisions item"`
 
 ---
 
@@ -511,11 +511,11 @@ test("the rules item is added only to projects with a repoPath", async () => {
 
 No new code; the deliverable is the instructions the models follow, so each change below is checkable by reading.
 
-- [ ] **Step 1: `skills/orchestrate/SKILL.md`** — new section "### Project rules and decisions" under Coordinator: the one-off test from the spec ("would an agent starting next month act differently?"), the propose → ask → asked → accept/reject sequence with the exact commands, how to word a conflict ("This replaces R-002 ('…'). Should I?"), what "later" means (leave it pending; do not raise it again unless the user asks), and recall before briefs (`match`, `search`, 5 at most, id + title + path). Under Worker: "Never edit the t3o block of `AGENTS.md` or `docs/decisions/` yourself; state a decision and its reason in your answer."
-- [ ] **Step 2: `skills/memory/SKILL.md`** — in "Decide for each fact kept": when the fact is a user decision or rule that binds the target project (not how to run t3-orchestration) and the project has a `repoPath`, also run `rules.py --project <name> propose` with `origin: "memory"` and the same source; a refusal for an existing or rejected entry is normal. It still never messages the coordinator.
-- [ ] **Step 3: `skills/setup/SKILL.md`** — in "Collect the decisions", ask for the target repository path (default: the T3 project's folder) and record it as `repoPath`; mention `capture` defaults; in "Check it end to end", add: say "from now on we always use pnpm" to the coordinator → it asks one line → on yes, `AGENTS.md` has `R-001` and a commit `docs(rules): add R-001`.
-- [ ] **Step 4: `config.example.json`, `README.md`, `llms.txt`** — add `repoPath` and `capture` to the example; README: a "Project rules and decisions" paragraph under How it works, the `rules.py` line in Layout, `python3 scripts/test_rules.py` in Development; `llms.txt`: one bullet.
-- [ ] **Step 5: Verify the whole repository**
+- [x] **Step 1: `skills/orchestrate/SKILL.md`** — new section "### Project rules and decisions" under Coordinator: the one-off test from the spec ("would an agent starting next month act differently?"), the propose → ask → asked → accept/reject sequence with the exact commands, how to word a conflict ("This replaces R-002 ('…'). Should I?"), what "later" means (leave it pending; do not raise it again unless the user asks), and recall before briefs (`match`, `search`, 5 at most, id + title + path). Under Worker: "Never edit the t3o block of `AGENTS.md` or `docs/decisions/` yourself; state a decision and its reason in your answer."
+- [x] **Step 2: `skills/memory/SKILL.md`** — in "Decide for each fact kept": when the fact is a user decision or rule that binds the target project (not how to run t3-orchestration) and the project has a `repoPath`, also run `rules.py --project <name> propose` with `origin: "memory"` and the same source; a refusal for an existing or rejected entry is normal. It still never messages the coordinator.
+- [x] **Step 3: `skills/setup/SKILL.md`** — in "Collect the decisions", ask for the target repository path (default: the T3 project's folder) and record it as `repoPath`; mention `capture` defaults; in "Check it end to end", add: say "from now on we always use pnpm" to the coordinator → it asks one line → on yes, `AGENTS.md` has `R-001` and a commit `docs(rules): add R-001`.
+- [x] **Step 4: `config.example.json`, `README.md`, `llms.txt`** — add `repoPath` and `capture` to the example; README: a "Project rules and decisions" paragraph under How it works, the `rules.py` line in Layout, `python3 scripts/test_rules.py` in Development; `llms.txt`: one bullet.
+- [x] **Step 5: Verify the whole repository**
 
 Run:
 ```bash
@@ -526,9 +526,46 @@ claude plugin validate .
 ```
 Expected: all pass; `claude plugin validate` may be unavailable in a cloud session — then say so in the report instead of claiming it passed.
 
-- [ ] **Step 6: Commit** — `git commit -m "docs: project rules and decisions capture"`
+- [x] **Step 6: Commit** — `git commit -m "docs: project rules and decisions capture"`
 
 ---
+
+## Implementation notes (2026-12-17)
+
+All ten tasks are implemented, one commit each. Results: `scripts/test_rules.py` 36 tests, the JS
+suite 52 tests, `scripts/test_memory.py` 4 tests, all passing; `claude plugin validate .` passes.
+Measured recall baseline on the fixture: top-3 = 0.90; the three misses are the cross-language
+queries. Where the code forced or suggested a change from the plan:
+
+1. **Test helper name.** The plan's `fail` helper is `refuse`: `unittest.TestCase.fail` is what
+   every failed assertion calls, so overriding it breaks failure reporting.
+2. **Commands without a project.** `normalize`, `recall`, `glob-test` and `next-id-test` do not
+   read the config, so they run without a `repoPath`.
+3. **First decision adds the pointer.** Accepting a decision while `AGENTS.md` has no t3o block
+   also writes the block (with no rules) and the `CLAUDE.md` import, so agents outside
+   t3-orchestration can find `docs/decisions/README.md` through the pointer, as the spec intends.
+4. **`commit: "none"`.** The "no uncommitted changes" check is skipped in that mode; otherwise the
+   second accept would always be refused by the first one's uncommitted files. The busy check
+   (merge/rebase) still applies.
+5. **Rollback.** A failed commit restores the files from their contents read before writing and
+   unstages them (`git reset -- <paths>`), instead of `git checkout -- <paths>`, which would
+   restore the copy `git add` had just staged.
+6. **Rule ids are never reused.** `next_id` for rules also counts the ids in `RULES-HISTORY.md`,
+   so after `R-003` is replaced or demoted, no new rule gets `R-003`.
+7. **Empty block.** A block with no rules shows `- (none yet)`; the parser accepts that line.
+8. **Folder paths in `match`.** A path ending in `/` (a folder named in a brief) matches the
+   decisions whose scope points inside it, and `src/billing/**` also matches the folder
+   `src/billing` itself.
+9. **`--supersedes` keeps kinds apart.** A rule replaces only a current rule and a decision only
+   an active decision.
+10. **Demoted decisions' source.** Rules carry no source, so `demote` records
+    `file://<AGENTS.md path>#R-…` and a body line saying which rule it was.
+11. **Queue path in the Claude mod.** The mod reads the queue under `$HOME/.t3-orchestration`,
+    like its config; `rules.py` and the Codex hooks also honour `T3O_HOME`.
+12. **Permissions.** Unlike `memory.py`, `rules.py` sets no `umask 077`: files written in the
+    target repository keep their mode (new ones get 0644). The queue file is 0600.
+13. **`lint`** compares `README.md` with the generated index only when decision ids are unique;
+    with duplicates, it reports the duplicates first.
 
 ## Live check (the user, in T3 Code)
 
