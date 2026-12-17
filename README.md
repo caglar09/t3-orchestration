@@ -225,10 +225,11 @@ llms.txt                     Summary for AI assistants and search engines
   reminder and no signal is sent. There are no retries; a crashed process can lose a signal.
 - **Failed turns.** A turn that ends on an API error or a rate limit fires `StopFailure`, not
   `Stop`, so it sends no signal: check a worker that seems silent.
-- **Codex: unverified end to end.** The Codex side follows T3's and Codex's sources (December
+- **Codex: built on current sources.** The Codex side follows T3's and Codex's sources (December
   2026): T3 passes `T3CODE_THREAD_ID` to Codex's stdio MCP servers, Codex `mcp_tool` hooks call
-  them, and T3's `/mcp` accepts `mcp-client` sessions. It is unit-tested, not yet run against a
-  live T3. `node codex/setup.mjs status` checks the T3 side.
+  them, and T3's `/mcp` accepts `mcp-client` sessions. It is unit-tested and in live use in T3 Code
+  as coordinator and as worker (December 2026); if a later T3 or Codex release changes these, it may
+  break. `node codex/setup.mjs status` checks the T3 side.
 - **Codex: first prompt of a thread.** A `mcp_tool` hook needs the `t3o` server already started;
   if Codex is still starting it, that one prompt goes without a reminder.
 - **Codex: token.** The hooks' T3 token is issued for a year where T3 allows it; when it expires
