@@ -154,6 +154,9 @@ Report what was created, with the exact links, and what remains unverified.
 
 ## Update
 
+If the `t3o` command is installed (`t3o --version` works), run `t3o self-update` in a terminal
+the user can see: it does steps 1 to 3 below and asks before changing any reminder. Otherwise:
+
 1. Note the current commit (`git -C "<plugin root>" rev-parse HEAD`), then
    `git -C "<plugin root>" pull --ff-only`. Stop on any conflict or local change.
 2. Show `git log` and the diff of `templates/` between the two commits. The user's reminder files

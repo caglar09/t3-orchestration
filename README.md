@@ -116,13 +116,21 @@ Requirements: T3 Code with its built-in `t3-code` MCP server, Node.js 22+, Pytho
 For Claude: Claude Code with mods (tested on 2.1.312). For Codex: a Codex build with `mcp_tool`
 hooks and T3's `t3` CLI on the PATH. For OpenCode: OpenCode V2 (tested on 2.4.5) and T3's `t3` CLI.
 
-1. Clone the repository:
+1. Clone the repository and install the `t3o` command (the clone stays the plugin's home, so
+   keep it where it is):
 
    ```bash
    git clone https://github.com/caglar09/t3-orchestration.git ~/t3-orchestration
+   cd ~/t3-orchestration && npm install && npm link
+   t3o doctor
    ```
 
-2. Load it for the providers you use:
+   `t3o doctor` lists what is set up and the command that fixes each missing piece. Without
+   `npm link`, `alias t3o='node ~/t3-orchestration/bin/t3o.mjs'` works the same.
+
+2. Load it for the providers you use: `t3o install` (or `t3o install claude|codex|opencode`)
+   does what the steps below describe, asks before it changes T3's settings, and keeps a backup
+   (`settings.json.t3o-backup`). By hand:
    - **Claude:** in T3 Code's settings, add `--plugin-dir /Users/you/t3-orchestration` to the launch
      arguments of your Claude provider. Use the absolute path: `~` may not be expanded.
    - **Codex:** with T3 Code running, run
@@ -144,16 +152,25 @@ hooks and T3's `t3` CLI on the PATH. For OpenCode: OpenCode V2 (tested on 2.4.5)
      `~/.config/opencode/plugins/t3-orchestration.js` (your `opencode.json`/`.jsonc` is not touched)
      and issues the T3 token if the Codex setup has not. `~/.t3-orchestration/opencode.log` shows
      whether the plugin loaded, which T3 thread each session is and each signal.
-3. Open a new Claude or Codex thread in your project and run setup: `/t3-orchestration:setup` in
+3. In your project's folder, run `t3o init`. It finds the folder's T3 project, asks for a
+   project name, the project's rules, whether to enable memory and which instance runs the
+   coordinator, then creates the coordinator thread, the reminders, the memory thread and the
+   config entry. Without the command, or if T3 refuses to create the thread, open a new Claude or
+   Codex thread in your project and run setup: `/t3-orchestration:setup` in
    Claude, or ask either one *"Read ~/t3-orchestration/skills/setup/SKILL.md and follow it"*. It
    asks for a project name, the project's rules, the coordinator's provider and whether to enable
    memory, then creates the coordinator, the reminders, the config and the memory thread with its
    schedule. To run the coordinator on OpenCode, switch its thread to an OpenCode model in T3
    afterwards; the plugin recognises it by thread id.
 
-Your configuration lives in `~/.t3-orchestration/`, outside the repository. To update, run setup
-again and ask for an update: it pulls the repository and shows you template changes instead of
-overwriting your reminders. To add another project, run setup again in it.
+Your configuration lives in `~/.t3-orchestration/`, outside the repository. To update, run
+`t3o self-update`: it pulls the clone, reinstalls what changed, then shows the reminder changes
+and asks before applying them. `t3o upgrade` brings reminders up to the templates: inside a
+project's folder it changes that project only; anywhere else it shows the changes for every
+project and asks first (`--dry-run` only shows, `--yes` skips the question). `t3o projects` lists
+the projects and the folder each is linked to (`t3o projects link` sets it). To add another
+project, run `t3o init` in its folder. Running setup again and asking for an update still works
+without the command.
 
 ## FAQ
 
@@ -195,9 +212,9 @@ Workers on another provider, such as Antigravity (Gemini), get no reminder and n
 automatic signal. The coordinator starts their launch message with `worker-manual.md`, a reminder
 that asks them to send their own short report with `t3_thread_send`, ending with
 `[T3O_SIGNAL_V1]`. That depends on the model following it. Projects set up before it existed get
-the file with `node scripts/upgrade-reminders.mjs`.
+the file with `t3o upgrade` (or `node scripts/upgrade-reminders.mjs`).
 
-For Antigravity, `node scripts/antigravity-probe.mjs install` adds a diagnostic to
+For Antigravity, `t3o probe antigravity install` (or `node scripts/antigravity-probe.mjs install`) adds a diagnostic to
 `~/.gemini/config/hooks.json`. It sends nothing: it only records in
 `~/.t3-orchestration/antigravity-probe.jsonl` whether agy's `SessionStart` and `Stop` hooks fire
 under T3 and what they receive, to decide whether an automatic signal is possible.
@@ -211,6 +228,8 @@ worker's title and link, never its answer.
 
 ```text
 .claude-plugin/plugin.json   Claude Code plugin manifest
+bin/t3o.mjs                  The `t3o` command (npm link puts it on the PATH)
+cli/                         t3o commands: doctor, install, init, upgrade, projects, self-update, pass-through
 hooks/register.mjs           Claude mod: role detection, reminder injection, end-of-turn signal
 codex/server.mjs             Codex `t3o` stdio MCP server (hook endpoints)
 codex/hooks.mjs              Codex role detection and end-of-turn signal (same rules as the mod)
@@ -263,7 +282,7 @@ llms.txt                     Summary for AI assistants and search engines
 
 ```bash
 npm install
-node --test hooks/*.test.mjs scripts/*.test.mjs codex/test/*.test.mjs opencode/test/*.test.mjs
+node --test hooks/*.test.mjs scripts/*.test.mjs codex/test/*.test.mjs opencode/test/*.test.mjs cli/test/*.test.mjs
 python3 scripts/test_memory.py
 python3 scripts/test_rules.py
 claude plugin validate .

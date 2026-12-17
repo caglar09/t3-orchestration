@@ -39,3 +39,16 @@ test("package.json declares the bin, engines and the plugin's version", async ()
   assert.equal(pkg.engines.node, ">=22");
   assert.equal(pkg.version, plugin.version);
 });
+
+test("every `t3o <word>` in the docs is a registered command", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const { COMMANDS } = await import("../main.mjs");
+  const { join } = await import("node:path");
+  const { ROOT } = await import("./helpers.mjs");
+  for (const file of ["README.md", "llms.txt", "skills/setup/SKILL.md"]) {
+    const text = await readFile(join(ROOT, file), "utf8");
+    for (const [, word] of text.matchAll(/`t3o ([a-z][a-z-]*)/g)) {
+      assert.ok(COMMANDS[word], `${file}: t3o ${word} is not a command`);
+    }
+  }
+});
