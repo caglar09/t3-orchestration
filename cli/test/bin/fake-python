@@ -1,0 +1,8 @@
+#!/usr/bin/env node
+// Stands in for python3: prints its arguments and stdin as JSON, exits with $FAKE_EXIT (default 0).
+let stdin = "";
+process.stdin.on("data", (chunk) => (stdin += chunk));
+process.stdin.on("end", () => {
+  process.stdout.write(`${JSON.stringify({ argv: process.argv.slice(2), stdin })}\n`);
+  process.exitCode = Number(process.env.FAKE_EXIT ?? 0);
+});

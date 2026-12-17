@@ -3,7 +3,7 @@
  * this file lives in), the current folder, the terminal, and how to reach T3 and run programs.
  * Tests pass their own values; the CLI passes the process's.
  */
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -12,6 +12,18 @@ import { fileURLToPath } from "node:url";
 import { readEndpoint, readToken, withT3 } from "../codex/t3-client.mjs";
 
 export const PLUGIN_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
+
+/** Runs a program on this terminal (inherited stdio) and resolves with its exit code. */
+export function spawnInherit(command, args = [], options = {}) {
+  return new Promise((resolve) => {
+    const child = spawn(command, args, { stdio: "inherit", ...options });
+    child.on("error", (error) => {
+      process.stderr.write(`${command}: ${error.message}\n`);
+      resolve(127);
+    });
+    child.on("close", (code, signal) => resolve(code ?? (signal ? 128 : 1)));
+  });
+}
 
 /** Runs a program and resolves with its exit code and output; never rejects for a non-zero exit. */
 export function exec(command, args = [], options = {}) {
@@ -32,6 +44,7 @@ export function createContext({
   pluginRoot = PLUGIN_ROOT,
   t3,
   run = exec,
+  interactive = spawnInherit,
 } = {}) {
   const home = env.T3O_HOME?.trim() || join(homedir(), ".t3-orchestration");
   const t3Home = env.T3CODE_HOME?.trim() || join(homedir(), ".t3");
@@ -50,6 +63,8 @@ export function createContext({
     // `work(call)` runs inside one MCP session on T3's local endpoint, with the setup's token.
     t3: t3 ?? (async (work) => withT3({ endpoint: await readEndpoint(env), token: await readToken(env) }, work)),
     run,
+    // Programs whose output and input are the user's (python scripts, accounts, probe).
+    interactive,
   };
 }
 
