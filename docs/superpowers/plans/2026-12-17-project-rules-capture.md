@@ -15,10 +15,10 @@
 - No new dependency: Python stdlib only, no npm package, no API key, no network call.
 - Python code must run on Python 3.9 (no `match`, `X | None` only under `from __future__ import annotations`).
 - Hooks fail open: an unreadable queue or config adds nothing and never blocks a prompt.
-- Code, comments, docs and templates in English, like the rest of the repository.
+- Code, comments, docs and templates in English, like the rest of the repository. Saved rules and decisions in target repositories are written in English too (spec decision 3).
 - Managed block markers, exactly: start line begins with `<!-- t3o:rules:start`, end line is `<!-- t3o:rules:end -->`.
 - Ids: rules `R-001` (3+ digits), decisions `D-0001` (4+ digits), allocated as `max + 1` under the project lock.
-- Defaults: `rulesFile` `AGENTS.md`, `decisionsDir` `docs/decisions`, `maxRules` 40, `commit` `current-branch`.
+- Defaults: `rulesFile` `AGENTS.md`, `decisionsDir` `docs/decisions`, `maxRules` 40, `commit` `current-branch` (commit on the checked-out branch, spec decision 1). One `repoPath` per project (decision 4).
 - Queue: `<T3O_HOME>/projects/<name>/rule-candidates.json`, `{"version": 1, "candidates": [...]}`; `T3O_HOME` env var, else `~/.t3-orchestration` (same rule as `codex/hooks.mjs`).
 - Commit messages: `docs(rules): add R-004`, `docs(rules): replace R-002 with R-009`, `docs(decisions): add D-0012`, `docs(decisions): replace D-0007 with D-0012`. Never push.
 - Reminder item marker, exactly: `- Project rules and decisions:`. Pending line marker: `[T3O_RULES_PENDING]`.
@@ -479,7 +479,7 @@ The template item, inserted before `- An ended turn`, worded exactly:
 - Project rules and decisions: when the user states something that should hold for the
   project beyond the current task (always/never, "from now on", a choice with its reason), run
   `python3 "{{PLUGIN_ROOT}}/scripts/rules.py" --project {{PROJECT_NAME}} propose` with one
-  rewritten sentence, the reason and the message link. At the end of your reply, ask the user
+  rewritten sentence in English, the reason and the message link. At the end of your reply, ask the user
   once, in one line, whether to save it as a project rule or decision, naming any similar or
   replaced entry it returned; then `asked <id>`. Save only on their yes (`accept <id>`), `reject`
   on no. A one-off instruction for this task is not a rule. Before briefing a worker, add the
@@ -545,4 +545,4 @@ Not automatable here; list it in the PR so the user can run it:
 
 - `sqlite-vec` embeddings as a second ranker, when `recall` on real data falls below 0.90 top-3.
 - Injecting matching decisions per tool call (Claude `PreToolUse`, equivalents on Codex/OpenCode).
-- An `auto` capture mode for decisions once the user trusts it (spec open question 6).
+- An `auto` capture mode for decisions only, once the user trusts it; rules stay ask-first (spec decision 6).

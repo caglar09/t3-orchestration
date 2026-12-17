@@ -1,6 +1,6 @@
 # Project rules and decisions capture — design
 
-Status: proposal, not implemented. Date: 2026-12-17.
+Status: approved design, not implemented. Date: 2026-12-17. Decisions confirmed by the user on 2026-12-17 (see the last section).
 
 ## Özet (TR)
 
@@ -202,14 +202,14 @@ added only when measured: the plan ships a recall fixture (paraphrased Turkish a
 queries with expected hits). If top-3 recall on it falls below 90% once real projects pass ~150
 entries, add `sqlite-vec` embeddings as a second ranker. Cross-language paraphrases (a Turkish
 question for an English rule) are the most likely miss; keeping one language per repository
-avoids most of it (open question 3).
+avoids most of it, which is why saved rules and decisions are written in English (decision 3).
 
 ## Git
 
 `accept` commits only the files it wrote (`git commit --only -- <paths>`) with the message
 `docs(rules): add R-004` or `docs(decisions): add D-0012`, and never pushes. It refuses, changing
 nothing, when the repository is mid-merge or mid-rebase, or when one of those files has unrelated
-uncommitted changes. Which branch it commits to is open question 1.
+uncommitted changes. It commits on whatever branch the checkout is on (decision 1) and never pushes (decision 2).
 
 ## Configuration
 
@@ -248,15 +248,15 @@ is set. Setup asks for the path (default: the T3 project's folder).
 - Hand edits that break the block or frontmatter: `lint` reports them; writers refuse to rewrite a
   block they cannot parse, instead of dropping lines.
 
-## Open questions for the user
+## Decisions (confirmed by the user, 2026-12-17)
 
-1. **Commit target.** Commit on whatever branch the repository's checkout is on (default in this
-   design), only on the default branch (refuse otherwise), or open a small PR per change?
-2. **Pushing.** Never push (default), or push after each accepted rule?
-3. **Language of saved rules.** Write rules and decisions in English (best for every model and for
-   search), in Turkish, or in the language the user used?
-4. **Several repositories per T3 project.** One `repoPath` per project in v1. Do any of your T3
-   projects span more than one repository?
-5. **`CLAUDE.md`.** Is it fine that the writer adds `@AGENTS.md` to (or creates) `CLAUDE.md`?
-6. **Auto mode later.** Once trusted, should rules still be asked about but decisions saved
-   automatically, or both automatic?
+1. **Commit target:** `accept` commits on the branch the repository's checkout is on
+   (`capture.commit: "current-branch"`); `"none"` leaves the files uncommitted.
+2. **Pushing:** never automatic. Pushing stays with the user.
+3. **Language of saved rules:** rules and decisions are written in English, whatever language the
+   user spoke; the `source` link keeps their original words.
+4. **Repositories:** one `repoPath` per T3 project in v1.
+5. **`CLAUDE.md`:** the writer adds an `@AGENTS.md` line to `CLAUDE.md`, or creates the file with
+   that line when it does not exist.
+6. **Auto mode (later, not v1):** once trusted, decisions may be saved without asking; rules are
+   always asked about.
