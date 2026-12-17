@@ -412,5 +412,43 @@ class RulesTest(unittest.TestCase):
         self.assertEqual(self.accept_rule('Second rule.')['id'], 'R-002')
         self.assertEqual(self.git('rev-parse', 'HEAD'), head)
 
+    # Task 7: lint and demote
+
+    def test_lint_is_clean_after_accepts_and_flags_hand_breakage(self) -> None:
+        self.assertTrue(self.succeed('lint')['ok'])
+        self.accept_rule('Use pnpm.')
+        self.accept_decision('Monthly invoices.', ['src/billing/**'])
+        self.assertEqual(self.succeed('lint'), {'ok': True, 'problems': []})
+        (self.repo / 'docs/decisions/README.md').write_text('# edited by hand\n')
+        problems = self.succeed('lint')['problems']
+        self.assertEqual([p['path'] for p in problems], ['docs/decisions/README.md'])
+
+    def test_lint_reports_each_kind_of_breakage(self) -> None:
+        self.accept_rule('Use pnpm.')
+        self.accept_decision('Monthly invoices.', ['src/billing/**'])
+        decisions = self.repo / 'docs/decisions'
+        (decisions / '0007-copy.md').write_text((decisions / '0001-monthly-invoices.md').read_text())
+        (decisions / '0008-odd.md').write_text('---\nid: D-0008\nscope:\n  - a\n---\n')
+        (decisions / '0009-lost.md').write_text('---\nid: D-0009\ntitle: Lost\nstatus: active\nsupersedes: D-0042\n---\nBody\n')
+        (self.repo / 'CLAUDE.md').write_text('# Claude\n')
+        problems = self.succeed('lint')['problems']
+        messages = ' | '.join(f"{p['path']}: {p['message']}" for p in problems)
+        for expected in ['D-0001', '0008-odd.md', 'D-0042', 'CLAUDE.md']:
+            self.assertIn(expected, messages)
+        (self.repo / 'AGENTS.md').write_text('<!-- t3o:rules:start -->\n')
+        self.assertIn('AGENTS.md', [p['path'] for p in self.succeed('lint')['problems']])
+
+    def test_demote_moves_a_rule_to_a_scoped_decision(self) -> None:
+        self.accept_rule('Never touch the legacy importer.')
+        self.accept_rule('Use pnpm.')
+        out = self.succeed('demote', 'R-001', '--scope', 'src/importer/**')
+        self.assertEqual(out['id'], 'D-0001')
+        self.assertEqual([r['id'] for r in self.succeed('rules')], ['R-002'])
+        self.assertEqual([d['id'] for d in self.succeed('match', '--paths', 'src/importer/a.py')], ['D-0001'])
+        self.assertEqual(self.git('log', '-1', '--format=%s'), 'docs(rules): demote R-001 to D-0001')
+        self.assertIn('R-001 → demoted to D-0001', (self.repo / 'docs/decisions/RULES-HISTORY.md').read_text())
+        self.assertTrue(self.succeed('lint')['ok'])
+        self.refuse('demote', 'R-001', '--scope', 'x/**')
+
 if __name__ == '__main__':
     unittest.main()

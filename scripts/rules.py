@@ -764,6 +764,90 @@ def accept(project: dict[str, Any], candidate_id: str, as_kind: str | None, supe
     return {'id': new_id, 'paths': sorted(relative(project, path) for path in changes), 'commit': commit}
 
 
+
+def lint(project: dict[str, Any]) -> dict[str, Any]:
+    """Reports what a hand edit broke; changes nothing."""
+    problems: list[dict[str, str]] = []
+
+    def problem(path: Path, message: str) -> None:
+        problems.append({'path': relative(project, path), 'message': message})
+
+    rules_text = read_text(project['rules_file'])
+    rules: list[dict[str, Any]] = []
+    has_block = False
+    try:
+        rules = parse_rules(rules_text)
+        has_block = block_bounds(rules_text.split('\n')) is not None
+    except ValueError as error:
+        problem(project['rules_file'], str(error))
+    if len(rules) > project['max_rules']:
+        problem(project['rules_file'], f"{len(rules)} rules, above maxRules {project['max_rules']}")
+
+    directory = project['decisions_dir']
+    decisions = []
+    for path in sorted(directory.glob('*.md')) if directory.is_dir() else []:
+        if path.name in (INDEX_FILE, HISTORY_FILE):
+            continue
+        try:
+            decision = parse_decision(path.read_text(encoding='utf-8'))
+        except ValueError as error:
+            problem(path, str(error))
+            continue
+        decision['file'] = path.name
+        decisions.append(decision)
+    by_id: dict[str, dict[str, Any]] = {}
+    for decision in decisions:
+        if decision['id'] in by_id:
+            problem(directory / decision['file'], f"repeats {decision['id']} of {by_id[decision['id']]['file']}")
+        else:
+            by_id[decision['id']] = decision
+    for decision in decisions:
+        path = directory / decision['file']
+        for field, mirror in (('supersedes', 'superseded_by'), ('superseded_by', 'supersedes')):
+            target = decision.get(field)
+            if not target:
+                continue
+            if target not in by_id:
+                problem(path, f'{field} names {target}, which does not exist')
+            elif by_id[target].get(mirror) != decision['id']:
+                problem(path, f"{field} {target}, but {target} has no {mirror}: {decision['id']}")
+        if decision['status'] == 'superseded' and not decision.get('superseded_by'):
+            problem(path, 'superseded without superseded_by')
+    index = directory / INDEX_FILE
+    if decisions and len(by_id) == len(decisions) and read_text(index) != render_index(
+            sorted(decisions, key=lambda decision: id_number(decision['id']))):
+        problem(index, 'differs from the generated index; it is rewritten on the next accept')
+    for rule in rules:
+        if rule['ref'] and rule['ref'] not in by_id:
+            problem(project['rules_file'], f"{rule['id']} refers to {rule['ref']}, which does not exist")
+    if has_block and claude_import(project['repo'], project['rules_file_name']) is not None:
+        problem(project['repo'] / 'CLAUDE.md', f"does not import {project['rules_file_name']} (@{project['rules_file_name']})")
+    return {'ok': not problems, 'problems': problems}
+
+
+def demote(project: dict[str, Any], rule_id: str, scope: list[str], title: str | None) -> dict[str, Any]:
+    """Turns a rule into an active, scoped decision, which frees a line of the block."""
+    rules = current_rules(project)
+    rule = next((rule for rule in rules if rule['id'] == rule_id), None)
+    if rule is None:
+        raise ValueError(f'{rule_id} is not a current rule')
+    decisions = current_decisions(project)
+    new_id = next_id('D', [d['id'] for d in decisions], 4)
+    decision = {'id': new_id, 'title': (title or decision_title(rule['text'])).strip(), 'status': 'active',
+                'date': today(), 'scope': scope, 'tags': [],
+                'source': f"file://{project['rules_file']}#{rule_id}", 'supersedes': None, 'superseded_by': None,
+                'body': f"{rule['text']}\n\nWas project rule {rule_id} until {today()}."}
+    decision['file'] = decision_file_name(decision)
+    decisions_dir = project['decisions_dir']
+    changes: dict[Path, str] = {decisions_dir / decision['file']: render_decision(decision),
+                                decisions_dir / INDEX_FILE: render_index(decisions + [decision])}
+    history = read_text(decisions_dir / HISTORY_FILE)
+    changes[decisions_dir / HISTORY_FILE] = history_with(history, f"{rule_id} → demoted to {new_id} on {today()}: {rule['text']}")
+    with_rule_block(project, changes, [entry for entry in rules if entry['id'] != rule_id])
+    commit = apply_changes(project, changes, f'docs(rules): demote {rule_id} to {new_id}')
+    return {'id': new_id, 'paths': sorted(relative(project, path) for path in changes), 'commit': commit}
+
+
 def public(decision: dict[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in decision.items() if key != 'file'}
 
@@ -824,6 +908,11 @@ def dispatch(args: argparse.Namespace) -> Any:
     if args.command == 'accept':
         with locked(project):
             return accept(project, args.id, args.as_kind, args.supersedes, args.text, args.title)
+    if args.command == 'lint':
+        return lint(project)
+    if args.command == 'demote':
+        with locked(project):
+            return demote(project, args.id, args.scope, args.title)
     if args.command == 'search':
         return rank(args.text, entries(project, args.all), args.limit)
     if args.command == 'match':
@@ -853,6 +942,11 @@ def build_parser() -> argparse.ArgumentParser:
     accepted.add_argument('--supersedes', help='R-... or D-... this entry replaces')
     accepted.add_argument('--text', help='Wording to save instead of the candidate text')
     accepted.add_argument('--title', help="A decision's title (default: its first sentence)")
+    demoted = commands.add_parser('demote', help='Turn a rule into a scoped decision')
+    demoted.add_argument('id')
+    demoted.add_argument('--scope', nargs='+', required=True)
+    demoted.add_argument('--title')
+    commands.add_parser('lint', help='Report hand edits that broke the block or the decisions')
     search = commands.add_parser('search', help='Rules, decisions and candidates ranked for TEXT')
     search.add_argument('text')
     search.add_argument('--all', action='store_true', help='Include superseded decisions')
