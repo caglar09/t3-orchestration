@@ -12,7 +12,7 @@ import { access, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-import { isValidProject, scopeFor, signalMessage } from "../hooks/register.mjs";
+import { isValidProject, pendingRulesLine, scopeFor, signalMessage } from "../hooks/register.mjs";
 import { readEndpoint, readToken, withT3 } from "./t3-client.mjs";
 
 const NEUTRAL = Object.freeze({ continue: true });
@@ -88,7 +88,13 @@ export async function promptContext({ environment = process.env, connect = defau
     const session = await connect(environment);
     const scope = await session((call) => scopeOf(threadId, projects, call));
     if (!scope) return NEUTRAL;
-    const context = await readFile(join(directory, "projects", scope.project.name, `${scope.role}.md`), "utf8");
+    let context = await readFile(join(directory, "projects", scope.project.name, `${scope.role}.md`), "utf8");
+    if (scope.role === "coordinator") {
+      // Fails open: an unreadable queue leaves the reminder as it is.
+      const queue = await readFile(join(directory, "projects", scope.project.name, "rule-candidates.json"), "utf8").catch(() => null);
+      const line = queue === null ? null : pendingRulesLine(queue);
+      if (line) context = `${context}\n\n${line}`;
+    }
     return {
       continue: true,
       hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: context },

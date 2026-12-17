@@ -8,7 +8,7 @@ description: In T3 Code only, run one incremental pass of a project's long-term 
 This skill belongs to the thread registered as `memoryThreadId` in
 `~/.t3-orchestration/config.json`. Check that the current thread id (`t3_thread_configure`) is that
 value; otherwise stop and say so. Read the project entry: `projectId`, `excludedThreadIds`,
-`coordinatorThreadId` and `libraryPath`.
+`coordinatorThreadId`, `libraryPath` and `repoPath` (if any).
 
 The memory thread maintains durable knowledge only. It never steers work, never relays between
 threads and never messages the coordinator. Apart from the library, it edits only stale facts in
@@ -103,6 +103,20 @@ Before writing, `search` the notes and pages on the same subject, then choose on
 - **replace**: the fact contradicts a note or page; a correction `supersedes` the old one, dated,
   with its reason, and the active page is fixed so two incompatible rules never coexist;
 - **skip**: already covered, one-off, or without future effect.
+
+When the fact is a user decision or rule that binds the **target project** (its code, product or
+conventions, not how to run t3-orchestration) and the project entry has a `repoPath`, also propose
+it for the repository, with the same source:
+
+```bash
+echo '{"kind": "rule"|"decision", "text": "<one sentence in English>", "reason": "...",
+  "scope": ["<globs, for a decision>"], "source": "<same source>", "origin": "memory"}' |
+  python3 "<plugin root>/scripts/rules.py" --project <name> propose
+```
+
+A refusal naming an existing, waiting or rejected entry is normal: there is nothing more to do.
+You still never message the coordinator: its reminder tells it that candidates are waiting, and it
+asks the user.
 
 ### Fix stale references
 

@@ -77,6 +77,12 @@ in the project and continue there.
      personal data), delivery process, review policy, language of replies. Keep them short: they
      are injected into every prompt;
    - whether to enable long-term memory, and how often it runs (default every 10 minutes).
+   - the target repository's path for project rules and decisions (`repoPath`, default: the T3
+     project's folder; it must be a git work tree). With it, the coordinator offers to save the
+     user's lasting rules into that repository's `AGENTS.md` and decisions into
+     `docs/decisions/`, committed on the checked-out branch and never pushed. The defaults can
+     be changed with `capture` (`rulesFile`, `decisionsDir`, `maxRules` 40, `commit`
+     `current-branch` or `none`). Without it, capture stays off.
    - which provider instance runs the coordinator (Claude or Codex, from `orchestrator_capabilities`
      or T3's settings), and the memory thread if enabled.
 3. If `~/.t3-orchestration/config.json` already lists this `projectId` or `name`, stop and ask
@@ -95,7 +101,8 @@ returned `threadId` and `link`. Suggest the user pins it.
 2. Fill `<plugin root>/templates/coordinator.md`, `worker.md` and `worker-manual.md`: replace
    `{{PROJECT_NAME}}`, `{{COORDINATOR_THREAD_ID}}`, `{{PLUGIN_ROOT}}` (the plugin directory),
    `{{LIBRARY_PATH}}` (the absolute library path) and `{{PROJECT_RULES}}` (a short bullet list).
-   Without memory, delete the `- Project memory:` item from `coordinator.md` instead.
+   Without memory, delete the `- Project memory:` item from `coordinator.md` instead. Without a
+   `repoPath`, delete the `- Project rules and decisions:` item.
    Write them under the same names in that directory. `worker-manual.md` is the reminder the
    coordinator pastes into workers on other providers (such as Antigravity), which the plugin
    cannot reach. OpenCode is covered once `node <plugin root>/opencode/setup.mjs install` was run and T3 restarted.
@@ -112,7 +119,9 @@ returned `threadId` and `link`. Suggest the user pins it.
    `python3 "<plugin root>/scripts/memory.py" --library "<library path>" status`.
 5. Back up `config.json` if it exists, then add this project to `projects`, keeping the others
    (see `<plugin root>/config.example.json`). `excludedThreadIds` holds this setup thread's
-   id; `memoryThreadId` stays `null` until step 5; `libraryPath` is absolute, or `null`.
+   id; `memoryThreadId` stays `null` until step 5; `libraryPath` is absolute, or `null`;
+   `repoPath` is absolute, or left out. With a `repoPath`, run
+   `python3 "<plugin root>/scripts/rules.py" --project <name> status` to check it.
 
 ## 5. Create the memory thread (optional)
 
@@ -137,6 +146,9 @@ Give the user this check and the links:
    `[T3O_WORKER_V1]`, and when its turn ends the coordinator receives `[T3O_SIGNAL_V1]`.
 3. In a thread the user creates manually, neither marker appears and no signal is sent.
 4. With both providers set up, repeat step 2 with a worker on the other provider.
+5. With a `repoPath`: tell the coordinator "from now on we always use pnpm". It asks one line
+   about saving it; on yes, the repository's `AGENTS.md` has `R-001`, `CLAUDE.md` imports it, and
+   one commit `docs(rules): add R-001` appears, not pushed.
 
 Report what was created, with the exact links, and what remains unverified.
 

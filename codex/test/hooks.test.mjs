@@ -111,3 +111,17 @@ test("the MCP server answers hook calls with hook JSON and refuses the model", a
   assert.equal(t3.calls.filter((call) => call.tool === "t3_thread_send").length, 0);
   assert.equal(await handle({ jsonrpc: "2.0", method: "notifications/initialized" }), null);
 });
+
+test("promptContext appends the pending line for the coordinator and survives a corrupt queue", async () => {
+  const home = await setup();
+  const t3 = fakeT3({ [coordinatorId]: page(coordinatorId, { createdBy: "user", sender: null }), "worker-1": page("worker-1") });
+  const queuePath = join(home, "projects", "demo", "rule-candidates.json");
+  await writeFile(queuePath, JSON.stringify({ version: 1, candidates: [{ id: "c-1", status: "pending", askedAt: null }] }));
+  const contextOf = async (threadId) =>
+    (await promptContext({ environment: { T3O_HOME: home, T3CODE_THREAD_ID: threadId }, connect: t3.connect }))
+      .hookSpecificOutput?.additionalContext;
+  assert.match(await contextOf(coordinatorId), /^\[T3O_COORDINATOR_V1\] coordinator\n\n\[T3O_RULES_PENDING\] 1 rule or decision candidate wait/);
+  assert.equal(await contextOf("worker-1"), "[T3O_WORKER_V1] worker");
+  await writeFile(queuePath, "{not json");
+  assert.equal(await contextOf(coordinatorId), "[T3O_COORDINATOR_V1] coordinator");
+});

@@ -87,6 +87,47 @@ automatic signal. Handle it the same way and read the thread; its summary is not
 The report depends on the model following the instruction, so tell the user when you open such a
 worker that its end may not be signalled.
 
+### Project rules and decisions
+
+When the project has a `repoPath` (your reminder then has a "Project rules and decisions" item),
+lasting rules and decisions of the target project are kept in its repository: rules in a managed
+block of `AGENTS.md` (every agent reads it; `CLAUDE.md` imports it), decisions in
+`docs/decisions/` with the files they concern. All of it goes through the bundled script:
+
+```bash
+python3 "<plugin root>/scripts/rules.py" --project <name> <command>
+```
+
+1. **Detect.** Some of the user's sentences hold beyond the current task: always/never, "from now
+   on", a choice with its reason ("we bill monthly because…"). Test: would an agent starting on
+   this project next month act differently thanks to it? If not, it is a one-off ("make this
+   button blue") and you propose nothing. Do the task part of the message as usual.
+2. **Propose.** Run `propose` with one JSON object on stdin: `{"kind": "rule"|"decision", "text":
+   <one sentence in English, rewritten to stand alone>, "reason": <why, if said>, "scope":
+   [<repository globs, for a decision about part of the code>], "source": <t3-thread://v1/... link
+   of the message>, "origin": "coordinator"}`. A rule holds for the whole project and is short; a
+   decision is a choice with its reason, usually about some files. It returns the candidate `id`
+   and up to 3 `similar` entries. A refusal naming an existing or rejected entry means there is
+   nothing to ask.
+3. **Ask once.** At the end of your reply, in one line: "Should I save this as a project rule:
+   '…'?" When `similar` holds a likely duplicate or conflict, say it: "This replaces R-002 ('…').
+   Should I?" Then run `asked <id>`. When the reminder says candidates are waiting
+   (`[T3O_RULES_PENDING]`, often found by the memory thread), run `pending` and ask about the
+   unasked ones the same way, all in one line or a short list.
+4. **Answer.** Only on the user's yes: `accept <id>` (with `--supersedes R-…|D-…` when it
+   replaces an entry, `--as rule|decision` or `--text "…"` when the user changed it). It writes
+   the files and commits only them on the checked-out branch, never pushes; tell the user the id
+   and the commit. On no: `reject <id>`, which also keeps the memory thread from proposing it
+   again. On "later" or no answer: leave it pending and do not raise it again unless the user asks
+   ("which rules are waiting?" → `pending`).
+5. **Errors.** A full block (`maxRules`) is the moment to offer `demote R-… --scope <globs>` (a
+   rule that only concerns some files becomes a decision) or to merge two rules. A busy or dirty
+   repository, a broken block or `lint` problems: tell the user what the script said and go on
+   with the task; never edit the block or the decision files yourself.
+6. **Recall.** Before briefing a worker, run `match --paths <files or folders of the brief>`, and
+   `search "<keywords>"` for a topic without paths. Put at most 5 decisions in the brief, each as
+   id, title and file path. Rules need nothing: workers read `AGENTS.md` themselves.
+
 ## Worker
 
 - Do only your brief. Report before fixing, unless the brief or the user says to go ahead.
@@ -97,6 +138,9 @@ worker that its end may not be signalled.
 - Do not read the memory library yourself: the coordinator puts the notes that apply in your
   brief. The memory thread collects durable decisions from your conversation; state decisions
   and their reasons clearly in your answers.
+- Never edit the t3o block of `AGENTS.md` (between the `t3o:rules` markers) or `docs/decisions/`
+  yourself, even when the brief's work touches them; state a decision and its reason in your
+  answer and the coordinator saves it with the user.
 
 ## Closing
 

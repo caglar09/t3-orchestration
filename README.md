@@ -97,6 +97,19 @@ library folder. It runs on Claude or Codex and never messages other threads. The
 reminder to read `MEMORY.md` and search the notes before briefing a topic, and to pass only the
 notes that apply to the worker; workers never read the library themselves.
 
+**Project rules and decisions.** Some of what the user tells the coordinator is a lasting rule or
+decision of the project being worked on ("from now on we use pnpm", "billing is monthly because…").
+With a `repoPath` set for the project, the coordinator proposes such a sentence with
+`scripts/rules.py`, asks the user once in one line, and on yes saves it in that repository:
+rules in a managed block of `AGENTS.md` (40 lines at most, so it stays cheap to load; `CLAUDE.md`
+imports it, so Claude, Codex and OpenCode all read it), decisions as short files in
+`docs/decisions/` with the paths they concern. It commits only those files on the checked-out
+branch and never pushes. Before writing, it looks for the same or similar entries, so a rule is
+replaced (and kept in history) rather than duplicated. Before briefing a worker, the coordinator
+adds the decisions whose scope matches the brief's files. The memory thread proposes what the
+coordinator missed; it lands in a queue, and the coordinator's reminder says when candidates wait.
+Search is plain BM25 over the repository files, with no index and no vector database.
+
 ## Install
 
 Requirements: T3 Code with its built-in `t3-code` MCP server, Node.js 22+, Python 3.9+ for memory.
@@ -209,8 +222,9 @@ skills/setup/                Install, add a project, update, uninstall (Claude o
 skills/orchestrate/          Coordinator and worker rules
 skills/memory/               Incremental memory pass
 scripts/memory.py            SQLite notes and collection state
+scripts/rules.py             Project rules (AGENTS.md block) and decisions (docs/decisions/) in the target repo
 scripts/accounts.mjs         Claude and Codex account usage check and selection
-scripts/upgrade-reminders.mjs Brings existing reminders up to the templates (memory item, worker-manual.md)
+scripts/upgrade-reminders.mjs Brings existing reminders up to the templates (memory and rules items, worker-manual.md)
 scripts/antigravity-probe.mjs Diagnostic: records whether Antigravity's hooks fire under T3
 templates/                   Reminders and library templates
 config.example.json          Shape of ~/.t3-orchestration/config.json
@@ -251,6 +265,7 @@ llms.txt                     Summary for AI assistants and search engines
 npm install
 node --test hooks/*.test.mjs scripts/*.test.mjs codex/test/*.test.mjs opencode/test/*.test.mjs
 python3 scripts/test_memory.py
+python3 scripts/test_rules.py
 claude plugin validate .
 ```
 
