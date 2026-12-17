@@ -31,6 +31,13 @@ START_LINE = '<!-- t3o:rules:start — managed by t3-orchestration (scripts/rule
 END_LINE = '<!-- t3o:rules:end -->'
 RULES_HEADING = '## Project rules'
 NO_RULES = '- (none yet)'
+DECISION_ID = re.compile(r'D-\d{4,}')
+DECISION_FIELDS = ['id', 'title', 'status', 'date', 'scope', 'tags', 'source', 'supersedes', 'superseded_by']
+LIST_FIELDS = {'scope', 'tags'}
+STATUSES = {'active', 'superseded'}
+INDEX_FILE = 'README.md'
+HISTORY_FILE = 'RULES-HISTORY.md'
+FRONTMATTER_LINE = re.compile(r'([a-z_]+):(?: (.*))?')
 RULE_LINE = re.compile(r'- (R-\d{3,}): (.+?)(?: \((D-\d{4,})\))?')
 STOP_WORDS = {'the', 'a', 'an', 'and', 'or', 'of', 'to', 'is', 'are',
               've', 'ile', 'bir', 'bu', 'da', 'de', 'icin'}
@@ -214,6 +221,141 @@ def ensure_claude_import(repo: Path, rules_file: str) -> Path | None:
     return claude
 
 
+def parse_value(raw: str | None) -> Any:
+    raw = (raw or '').strip()
+    if raw in ('', 'null'):
+        return None
+    if raw.startswith('[') and raw.endswith(']'):
+        return [item.strip() for item in raw[1:-1].split(',') if item.strip()]
+    return raw
+
+
+def parse_decision(text: str) -> dict[str, Any]:
+    """Reads the small frontmatter subset that render_decision writes: scalars and inline lists."""
+    lines = text.split('\n')
+    if lines[0] != '---' or '---' not in lines[1:]:
+        raise ValueError('no frontmatter between --- lines')
+    end = lines.index('---', 1)
+    fields: dict[str, Any] = {}
+    for line in lines[1:end]:
+        match = FRONTMATTER_LINE.fullmatch(line)
+        if match is None or match.group(1) not in DECISION_FIELDS:
+            raise ValueError(f'frontmatter line outside the supported subset: "{line[:60]}"')
+        if match.group(1) in fields:
+            raise ValueError(f'frontmatter repeats {match.group(1)}')
+        fields[match.group(1)] = parse_value(match.group(2))
+    decision = {field: fields.get(field) for field in DECISION_FIELDS}
+    for field in LIST_FIELDS:
+        value = decision[field]
+        decision[field] = [] if value is None else value if isinstance(value, list) else [value]
+    if not isinstance(decision['id'], str) or not DECISION_ID.fullmatch(decision['id']):
+        raise ValueError('id must look like D-0001')
+    if not isinstance(decision['title'], str):
+        raise ValueError('title is required')
+    if decision['status'] not in STATUSES:
+        raise ValueError('status must be active or superseded')
+    decision['body'] = '\n'.join(lines[end + 1:]).strip('\n')
+    return decision
+
+
+def scalar(value: Any, field: str) -> str:
+    if value is None:
+        return ''
+    if not isinstance(value, str) or '\n' in value or value.startswith('['):
+        raise ValueError(f'{field} must be one line of text')
+    return value
+
+
+def render_decision(decision: dict[str, Any]) -> str:
+    lines = ['---']
+    for field in DECISION_FIELDS:
+        value = decision.get(field)
+        if field in LIST_FIELDS:
+            items = value or []
+            if not isinstance(items, list) or any(not isinstance(item, str) or not item.strip() or
+                                                  set(item) & set(',[]\n') for item in items):
+                raise ValueError(f'{field} must be a list of short strings without commas or brackets')
+            lines.append(f'{field}: [{", ".join(item.strip() for item in items)}]')
+        elif field in ('supersedes', 'superseded_by'):
+            if value:
+                lines.append(f'{field}: {scalar(value, field)}')
+        else:
+            lines.append(f'{field}: {scalar(value, field)}'.rstrip())
+    body = decision.get('body') or ''
+    if not isinstance(body, str):
+        raise ValueError('body must be text')
+    lines += ['---', body.strip('\n')]
+    return '\n'.join(lines) + '\n'
+
+
+def list_decisions(directory: Path, base: Path | None = None) -> list[dict[str, Any]]:
+    """Every decision file in the folder, ordered by id; `path` is relative to `base`."""
+    decisions = []
+    if not directory.is_dir():
+        return decisions
+    for path in sorted(directory.glob('*.md')):
+        if path.name in (INDEX_FILE, HISTORY_FILE):
+            continue
+        try:
+            decision = parse_decision(path.read_text(encoding='utf-8'))
+        except ValueError as error:
+            raise ValueError(f'{path.name}: {error}; run lint and fix it by hand') from None
+        decision['path'] = path.relative_to(base).as_posix() if base else path.name
+        decision['file'] = path.name
+        decisions.append(decision)
+    return sorted(decisions, key=lambda decision: id_number(decision['id']))
+
+
+def id_number(entry_id: str) -> int:
+    return int(entry_id.split('-', 1)[1])
+
+
+def next_id(prefix: str, existing: list[str], width: int) -> str:
+    numbers = [id_number(entry_id) for entry_id in existing if entry_id.startswith(f'{prefix}-')]
+    return f'{prefix}-{max(numbers, default=0) + 1:0{width}d}'
+
+
+def slug(title: str) -> str:
+    return normalize(title).replace(' ', '-')[:50].strip('-') or 'decision'
+
+
+def decision_file_name(decision: dict[str, Any]) -> str:
+    return f"{decision['id'].split('-', 1)[1]}-{slug(decision['title'])}.md"
+
+
+def render_index(decisions: list[dict[str, Any]]) -> str:
+    def title(decision: dict[str, Any]) -> str:
+        return decision['title'].replace('[', '\\[').replace(']', '\\]')
+
+    active = [d for d in decisions if d['status'] == 'active']
+    superseded = [d for d in decisions if d['status'] != 'active']
+    lines = ['# Decisions', '',
+             'Generated by t3-orchestration (scripts/rules.py) from the files in this folder. Do not edit it by hand.',
+             '', '## Active', '']
+    for decision in active:
+        scope = f" — {', '.join(decision['scope'])}" if decision['scope'] else ''
+        lines.append(f"- [{decision['id']}]({decision['file']}) {title(decision)}{scope}")
+    if not active:
+        lines.append('- (none)')
+    lines += ['', '## Superseded', '']
+    for decision in superseded:
+        lines.append(f"- {decision['id']} → {decision.get('superseded_by') or '?'}: {title(decision)}")
+    if not superseded:
+        lines.append('- (none)')
+    return '\n'.join(lines) + '\n'
+
+
+def write_index(directory: Path, decisions: list[dict[str, Any]]) -> None:
+    write_atomic(directory / INDEX_FILE, render_index(decisions))
+
+
+def append_history(directory: Path, line: str) -> None:
+    path = directory / HISTORY_FILE
+    current = read_text(path)
+    if not current.strip():
+        current = '# Replaced project rules\n\nRules that left the AGENTS.md block, kept for the record.\n'
+    write_atomic(path, f"{current.rstrip(chr(10))}\n{'' if path.exists() else chr(10)}- {line.strip()}\n")
+
 def read_payload() -> Any:
     raw = sys.stdin.read(65537)
     if len(raw) > 65536:
@@ -228,14 +370,27 @@ def current_rules(project: dict[str, Any]) -> list[dict[str, Any]]:
     return parse_rules(read_text(project['rules_file']))
 
 
+def current_decisions(project: dict[str, Any], include_inactive: bool = True) -> list[dict[str, Any]]:
+    decisions = list_decisions(project['decisions_dir'], project['repo'])
+    return decisions if include_inactive else [d for d in decisions if d['status'] == 'active']
+
+
+def public(decision: dict[str, Any]) -> dict[str, Any]:
+    return {key: value for key, value in decision.items() if key != 'file'}
+
+
 def status(project: dict[str, Any]) -> dict[str, Any]:
     return {
         'repo': str(project['repo']), 'rulesFile': project['rules_file_name'],
-        'decisionsDir': project['decisions_dir_name'], 'rules': len(current_rules(project)), 'decisions': 0, 'pending': 0,
+        'decisionsDir': project['decisions_dir_name'], 'rules': len(current_rules(project)),
+        'decisions': len(current_decisions(project, include_inactive=False)), 'pending': 0,
     }
 
 
 def dispatch(args: argparse.Namespace) -> Any:
+    if args.command == 'next-id-test':
+        payload = read_payload()
+        return {'id': next_id(payload['prefix'], payload['existing'], payload['width'])}
     if args.command == 'normalize':
         return {'normalized': normalize(args.text), 'fingerprint': fingerprint(args.text), 'tokens': tokens(args.text)}
     project = load_project(config_home(), args.project)
@@ -250,6 +405,14 @@ def dispatch(args: argparse.Namespace) -> Any:
         write_atomic(project['rules_file'], rendered)
         ensure_claude_import(project['repo'], project['rules_file_name'])
         return {'ok': True}
+    if args.command == 'decisions':
+        return [public(d) for d in current_decisions(project, include_inactive=args.all)]
+    if args.command == 'write-decision-test':
+        decision = read_payload()
+        directory = project['decisions_dir']
+        write_atomic(directory / decision_file_name(decision), render_decision(decision))
+        write_index(directory, current_decisions(project))
+        return {'ok': True}
     raise ValueError(f'Unknown command {args.command}')
 
 
@@ -259,9 +422,12 @@ def build_parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest='command', required=True, metavar='COMMAND')
     commands.add_parser('status', help='Configured paths and counts')
     commands.add_parser('rules', help='The rules in the managed block')
+    commands.add_parser('decisions', help='Active decisions (--all: superseded too)').add_argument('--all', action='store_true')
     # Debug and test commands, hidden from --help.
     commands.add_parser('normalize').add_argument('text')
     commands.add_parser('render-test')
+    commands.add_parser('write-decision-test')
+    commands.add_parser('next-id-test')
     return parser
 
 

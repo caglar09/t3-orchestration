@@ -157,5 +157,45 @@ class RulesTest(unittest.TestCase):
         self.assertNotIn('@AGENTS.md', (self.repo / 'AGENTS.md').read_text())
         self.assertTrue((self.repo / 'CLAUDE.md').is_symlink())
 
+    # Task 3: decision files, index and rules history
+
+    def decision(self, **changes: object) -> dict:
+        return {'id': 'D-0001', 'title': 'Billing uses monthly invoices', 'status': 'active',
+                'date': '2026-12-17', 'scope': ['src/billing/**'], 'tags': ['billing'],
+                'source': 't3-thread://v1/t#3', 'supersedes': None, 'superseded_by': None,
+                'body': 'Monthly.\n\nWhy: fees.', **changes}
+
+    def test_decision_round_trip_and_index(self) -> None:
+        self.succeed('write-decision-test', payload=self.decision())
+        path = self.repo / 'docs/decisions/0001-billing-uses-monthly-invoices.md'
+        self.assertTrue(path.read_text().startswith('---\nid: D-0001\ntitle: Billing uses monthly invoices\n'))
+        listed = self.succeed('decisions')
+        self.assertEqual(listed[0]['scope'], ['src/billing/**'])
+        self.assertEqual(listed[0]['body'], 'Monthly.\n\nWhy: fees.')
+        self.assertEqual(listed[0]['path'], 'docs/decisions/0001-billing-uses-monthly-invoices.md')
+        index = (self.repo / 'docs/decisions/README.md').read_text()
+        self.assertIn('- [D-0001](0001-billing-uses-monthly-invoices.md) Billing uses monthly invoices — src/billing/**\n', index)
+
+    def test_superseded_decisions_are_listed_apart(self) -> None:
+        self.succeed('write-decision-test', payload=self.decision(status='superseded', superseded_by='D-0002'))
+        self.succeed('write-decision-test', payload=self.decision(id='D-0002', title='Quarterly invoices', supersedes='D-0001', scope=[]))
+        self.assertEqual([d['id'] for d in self.succeed('decisions')], ['D-0002'])
+        self.assertEqual([d['id'] for d in self.succeed('decisions', '--all')], ['D-0001', 'D-0002'])
+        index = (self.repo / 'docs/decisions/README.md').read_text()
+        self.assertIn('- [D-0002](0002-quarterly-invoices.md) Quarterly invoices\n', index)
+        self.assertIn('## Superseded\n\n- D-0001 → D-0002: Billing uses monthly invoices\n', index)
+
+    def test_next_id_skips_gaps_and_pads(self) -> None:
+        self.assertEqual(self.succeed('next-id-test', payload={'prefix': 'D', 'existing': ['D-0001', 'D-0007'], 'width': 4})['id'], 'D-0008')
+        self.assertEqual(self.succeed('next-id-test', payload={'prefix': 'R', 'existing': [], 'width': 3})['id'], 'R-001')
+        self.assertEqual(self.succeed('next-id-test', payload={'prefix': 'R', 'existing': ['R-999'], 'width': 3})['id'], 'R-1000')
+
+    def test_frontmatter_outside_the_subset_is_reported_not_rewritten(self) -> None:
+        weird = '---\nid: D-0002\nscope:\n  - a/**\n---\nBody\n'
+        (self.repo / 'docs/decisions').mkdir(parents=True, exist_ok=True)
+        (self.repo / 'docs/decisions/0002-x.md').write_text(weird)
+        self.assertIn('0002-x.md', self.refuse('decisions'))
+        self.assertEqual((self.repo / 'docs/decisions/0002-x.md').read_text(), weird)
+
 if __name__ == '__main__':
     unittest.main()
