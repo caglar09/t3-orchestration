@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { register, scopeFor, signalMessage } from "./register.mjs";
+import { pendingRulesLine, register, scopeFor, signalMessage } from "./register.mjs";
 
 const coordinatorId = "mcp:coordinator";
 const project = {
@@ -34,7 +34,8 @@ function workerPage() {
   };
 }
 
-function harness(page, { failMcp = false, hangMcp = false, config = { projects: [project] } } = {}) {
+// `files` maps path endings to contents, for files other than config.json and the reminders.
+function harness(page, { failMcp = false, hangMcp = false, config = { projects: [project] }, files = {} } = {}) {
   const handlers = new Map();
   const sends = [];
   const logs = [];
@@ -44,10 +45,15 @@ function harness(page, { failMcp = false, hangMcp = false, config = { projects: 
   const api = {
     env: { get: async (name) => (name === "HOME" ? "/home/user" : undefined) },
     fs: {
-      exists: async () => config !== null,
+      exists: async (path) => {
+        if (path.endsWith("config.json")) return config !== null;
+        return Object.keys(files).some((ending) => path.endsWith(ending));
+      },
       read: async (path) => {
         reads.push(path);
-        return path.endsWith("config.json") ? JSON.stringify(config) : `[REMINDER ${path}]`;
+        if (path.endsWith("config.json")) return JSON.stringify(config);
+        const ending = Object.keys(files).find((key) => path.endsWith(key));
+        return ending ? files[ending] : `[REMINDER ${path}]`;
       },
     },
     ui: { log: async (message) => logs.push(message) },
@@ -197,4 +203,38 @@ test("scope detection reads the thread's FIRST message, not the newest (T3 0.1.1
   assert.equal(readArgs[0].beforePosition, 1);
   assert.equal(readArgs[0].limit, 1);
   assert.equal(sends.length, 1);
+});
+
+const queue = (candidates) => JSON.stringify({ version: 1, candidates });
+
+test("pendingRulesLine counts only unasked pending candidates", () => {
+  assert.equal(pendingRulesLine(queue([])), null);
+  assert.equal(pendingRulesLine("{not json"), null); // Review Focus 5
+  assert.equal(pendingRulesLine(JSON.stringify({ candidates: "x" })), null);
+  assert.equal(pendingRulesLine(JSON.stringify(null)), null);
+  assert.equal(pendingRulesLine(queue([{ status: "pending", askedAt: "2026-12-17T08:00:00Z" }])), null);
+  assert.equal(
+    pendingRulesLine(queue([{ status: "pending", askedAt: null }, { status: "pending", askedAt: "2026-12-17T08:00:00Z" }, { status: "rejected" }])),
+    "[T3O_RULES_PENDING] 1 rule or decision candidate wait for the user's answer. Ask about them once, at the end of your reply (see \"Project rules and decisions\").",
+  );
+  assert.match(pendingRulesLine(queue([{ status: "pending" }, { status: "pending" }])), /^\[T3O_RULES_PENDING\] 2 rule or decision candidates wait/);
+});
+
+test("the coordinator's reminder gets the pending line; a worker's does not", async () => {
+  const files = { "projects/demo/rule-candidates.json": queue([{ status: "pending", askedAt: null }]) };
+  const coordinator = workerPage();
+  coordinator.thread.threadId = coordinatorId;
+  const lead = harness(coordinator, { files });
+  const result = await lead.handlers.get("prompt.submit")(lead.api, { text: "Hi" }, passThrough);
+  assert.equal(result.context.length, 1);
+  assert.match(result.context[0], /^\[REMINDER \/home\/user\/\.t3-orchestration\/projects\/demo\/coordinator\.md\]\n\n\[T3O_RULES_PENDING\] 1 /);
+
+  const worker = harness(workerPage(), { files });
+  const workerResult = await worker.handlers.get("prompt.submit")(worker.api, { text: "Hi" }, passThrough);
+  assert.equal(workerResult.context[0], "[REMINDER /home/user/.t3-orchestration/projects/demo/worker.md]");
+
+  // A corrupt queue keeps the reminder as it is.
+  const corrupt = harness(coordinator, { files: { "projects/demo/rule-candidates.json": "{not json" } });
+  const corruptResult = await corrupt.handlers.get("prompt.submit")(corrupt.api, { text: "Hi" }, passThrough);
+  assert.equal(corruptResult.context[0], "[REMINDER /home/user/.t3-orchestration/projects/demo/coordinator.md]");
 });
