@@ -1,7 +1,7 @@
 # t3o command-line tool — design
 
-Status: proposed design, not implemented. Date: 2026-12-17. Open questions at the end, each with
-a recommended default.
+Status: approved design. Date: 2026-12-17. The user accepted every default of the open questions
+on 2026-12-17 (see Decisions at the end).
 
 ## Özet (TR)
 
@@ -263,3 +263,18 @@ Each has the default the plan assumes.
    only by hand with `t3o projects link`.
 6. **Language of the CLI's messages.** English like the rest of the repository (default), or
    Turkish.
+
+## Decisions
+
+Confirmed by the user on 2026-12-17 ("varsayılanlar uygun"): every default above.
+
+1. Install with `npm link` from the clone.
+2. Outside a project, `t3o upgrade` acts on every project after showing the changes and asking.
+3. `t3o init` asks in the terminal and creates the coordinator through T3, with the
+   paste-a-prompt fallback.
+4. After `self-update`, show `upgrade --all --dry-run` and ask.
+5. Fill old projects' `repoPath` from T3's project folder after a yes.
+6. CLI messages in English.
+
+PR #10's work reaches `main` through PR #12 (from `claude/project-thread-oh1mkr`); the CLI branch
+merges that branch, so it works whichever of the two merges first.
