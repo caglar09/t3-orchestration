@@ -8,11 +8,13 @@
 import { access, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 
+import { modelCatalog } from "../catalog.mjs";
 import { instances, readSettings } from "../claude-settings.mjs";
 import { ask, confirm } from "../confirm.mjs";
 import { readConfig, writeConfig } from "../context.mjs";
 import { UsageError } from "../errors.mjs";
 import { modelFinder } from "../models.mjs";
+import { select } from "../select.mjs";
 import { projectForFolder } from "../scope.mjs";
 import { listT3Projects, projectFolder, projectId, projectTitle } from "../t3.mjs";
 import { copyLibrary, memoryMessage, renderReminders } from "../templates.mjs";
@@ -60,41 +62,61 @@ async function pickT3Project(context, folder, flags, list) {
   if (list.length === 0) throw new Error("T3 has no project. Add this folder as a project in T3 Code first.");
   const lines = list.map((project, index) => `  ${index + 1}. ${projectTitle(project)} (${projectId(project)})`);
   if (!context.isTTY) throw new UsageError(`No T3 project has this folder. Pass --t3-project <id>:\n${lines.join("\n")}`);
-  context.out("No T3 project has this folder. Which one is it?");
-  for (const line of lines) context.out(line);
-  const pick = Number(await ask(context, "Number: "));
-  if (!Number.isInteger(pick) || pick < 1 || pick > list.length) throw new UsageError("No project picked.");
-  return list[pick - 1];
+  const items = list.map((project) => ({ label: projectTitle(project), value: projectId(project), hint: projectFolder(project) ?? projectId(project) }));
+  return list[await select(context, "No T3 project has this folder. Which one is it?", items, 0)];
 }
 
-function pickInstance(choices, wanted, what) {
+/**
+ * The instance: the flag, else a pick from T3's enabled Claude and Codex instances (`initial`
+ * marked) in a terminal, else `initial`.
+ */
+async function pickInstance(context, choices, { wanted, what, title, initial, interactive }) {
   if (wanted) {
     const found = choices.find(([id]) => id === wanted);
     if (!found) throw new UsageError(`No enabled Claude or Codex instance ${wanted} in T3's settings (${what}).`);
     return found;
   }
-  return choices[0];
+  const start = Math.max(0, choices.findIndex(([id]) => id === initial));
+  if (!interactive) return choices[start];
+  const items = choices.map(([id, instance]) => ({ label: id, value: id, hint: [instance.displayName, instance.driver].filter(Boolean).join(" · ") }));
+  return choices[await select(context, title, items, start)];
 }
 
+const OTHER = Symbol("other model");
+
 /**
- * The model for `instance`: the flag, else a typed answer (default: the model T3 last used on that
- * instance), else that default. With --yes the default is taken without asking; a terminal is
- * still asked when there is none. T3 refuses a launch without a model, so none is a usage error.
+ * The model for `instance`: the flag, else a pick from the models T3 lists for that instance
+ * (marked: the model T3 last used there, else T3's first), else a typed name when T3 lists none.
+ * With --yes the default is taken without asking; a terminal is still asked when there is none.
+ * T3 refuses a launch without a model, so none is a usage error.
  */
-async function pickModel(context, { flag, flagName, what, instance, fallbackModel, interactive, find }) {
+async function pickModel(context, { flag, flagName, what, instance, fallbackModel, interactive, find, catalog }) {
   if (flag) return flag;
   const [id, { driver }] = instance;
-  const found = fallbackModel ?? (await find(id, driver));
+  const { models, source } = catalog(id, driver);
+  const used = fallbackModel ?? (await find(id, driver));
+  const found = used ?? models[0]?.slug ?? null;
   let model = found;
   if (interactive || (context.isTTY && !found)) {
-    const prompt = found ? `${what} model for ${id} [${found}] ` : `${what} model for ${id} (the name in T3's model picker): `;
-    model = (await ask(context, prompt)) || found;
+    if (models.length > 0) {
+      const list = used && !models.some((entry) => entry.slug === used) ? [{ slug: used, name: used }, ...models] : models;
+      const items = [
+        ...list.map((entry) => ({ label: entry.slug, value: entry.slug, hint: [entry.name !== entry.slug ? entry.name : null, entry.slug === used ? "last used" : null].filter(Boolean).join(" · ") })),
+        { label: "Another model (type its name)", value: OTHER },
+      ];
+      const at = await select(context, `${what} model for ${id}${source === "manifest" ? " (from T3's model manifest)" : ""}`, items, Math.max(0, list.findIndex((entry) => entry.slug === found)));
+      model = items[at].value === OTHER ? await ask(context, `${what} model for ${id}: `) : items[at].value;
+    } else {
+      context.out(`T3 lists no models for ${id}; type the name shown in T3's model picker.`);
+      const prompt = found ? `${what} model for ${id} [${found}] ` : `${what} model for ${id}: `;
+      model = (await ask(context, prompt)) || found;
+    }
   }
   if (!model) throw new UsageError(`T3 needs a model for ${id}. Pass ${flagName} <model> (the name in T3's model picker for that instance).`);
   return model;
 }
 
-async function answers(context, flags, folder, find) {
+async function answers(context, flags, folder, find, catalog) {
   const settings = await readSettings(context);
   const choices = instances(settings).filter(([, instance]) => instance.driver === "claudeAgent" || instance.driver === "codex");
   if (choices.length === 0) throw new Error("T3's settings have no enabled Claude or Codex instance to run the coordinator.");
@@ -114,8 +136,13 @@ async function answers(context, flags, folder, find) {
   if (memory && !flags["memory-every"] && interactive) minutes = Number((await ask(context, "Memory pass every how many minutes? [10] ")) || 10);
   if (!Number.isFinite(minutes) || minutes < 1) throw new UsageError("--memory-every takes minutes, 1 or more.");
 
-  const ids = choices.map(([id]) => id).join(", ");
-  const coordinator = pickInstance(choices, flags.coordinator ?? (await question(`Coordinator instance (${ids})`, choices[0][0])), "coordinator");
+  const coordinator = await pickInstance(context, choices, {
+    wanted: flags.coordinator,
+    what: "coordinator",
+    title: "Coordinator instance",
+    initial: choices[0][0],
+    interactive,
+  });
   const coordinatorModel = await pickModel(context, {
     flag: flags["coordinator-model"],
     flagName: "--coordinator-model",
@@ -123,11 +150,18 @@ async function answers(context, flags, folder, find) {
     instance: coordinator,
     interactive,
     find,
+    catalog,
   });
   let memoryInstance = null;
   let memoryModel = null;
   if (memory) {
-    memoryInstance = pickInstance(choices, flags["memory-provider"] ?? (await question(`Memory thread instance (${ids})`, coordinator[0])), "memory");
+    memoryInstance = await pickInstance(context, choices, {
+      wanted: flags["memory-provider"],
+      what: "memory",
+      title: "Memory thread instance",
+      initial: coordinator[0],
+      interactive,
+    });
     memoryModel = await pickModel(context, {
       flag: flags["memory-model"],
       flagName: "--memory-model",
@@ -136,6 +170,7 @@ async function answers(context, flags, folder, find) {
       fallbackModel: memoryInstance[0] === coordinator[0] ? coordinatorModel : null,
       interactive,
       find,
+      catalog,
     });
   }
   return { name, rules, memory, everyMs: Math.round(minutes * 60_000), coordinator, coordinatorModel, memoryInstance, memoryModel };
@@ -175,7 +210,7 @@ export async function run(_name, _args, flags, context) {
     return 1;
   }
 
-  const answer = await answers(context, flags, repoPath, modelFinder(context, t3Projects, id));
+  const answer = await answers(context, flags, repoPath, modelFinder(context, t3Projects, id), await modelCatalog(context));
   if (config.projects.some((project) => project?.name === answer.name)) {
     context.err(`A project named ${answer.name} is already registered.`);
     return 1;
