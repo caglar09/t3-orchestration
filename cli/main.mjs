@@ -47,6 +47,7 @@ const OPTIONS = {
   coordinator: { type: "string" },
   "coordinator-model": { type: "string" },
   "memory-provider": { type: "string" },
+  "memory-model": { type: "string" },
   "t3-project": { type: "string" },
 };
 

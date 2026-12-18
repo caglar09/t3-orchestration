@@ -153,9 +153,13 @@ hooks and T3's `t3` CLI on the PATH. For OpenCode: OpenCode V2 (tested on 2.4.5)
      and issues the T3 token if the Codex setup has not. `~/.t3-orchestration/opencode.log` shows
      whether the plugin loaded, which T3 thread each session is and each signal.
 3. In your project's folder, run `t3o init`. It finds the folder's T3 project, asks for a
-   project name, the project's rules, whether to enable memory and which instance runs the
-   coordinator, then creates the coordinator thread, the reminders, the memory thread and the
-   config entry. Without the command, or if T3 refuses to create the thread, open a new Claude or
+   project name, the project's rules, whether to enable memory, which instance runs the
+   coordinator and the memory thread, and the model of each (T3 needs one; the default is the
+   model T3 last used on that instance, and with no default you type the name shown in T3's model
+   picker). Then it creates the coordinator thread, the reminders, the memory thread and the
+   config entry. Without a terminal, pass the answers as flags, for example
+   `t3o init --yes --coordinator <instance> --coordinator-model <model> --memory
+   --memory-provider <instance> --memory-model <model>`. Without the command, or if T3 refuses to create the thread, open a new Claude or
    Codex thread in your project and run setup: `/t3-orchestration:setup` in
    Claude, or ask either one *"Read ~/t3-orchestration/skills/setup/SKILL.md and follow it"*. It
    asks for a project name, the project's rules, the coordinator's provider and whether to enable
