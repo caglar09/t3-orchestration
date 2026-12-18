@@ -23,7 +23,13 @@ test("renderReminders fills every placeholder and drops the items without a libr
 
 const SETTINGS = { providerInstances: { claude_main: { driver: "claudeAgent", config: {} }, codex_main: { driver: "codex", config: {} } } };
 
-async function setup({ projects = [], launch } = {}) {
+// T3 keeps a modelSelection on each thread; init takes its default model from there.
+const THREADS = [
+  { threadId: "old-1", modelSelection: { instanceId: "codex_main", model: "gpt-codex-test" } },
+  { threadId: "old-2", modelSelection: { instanceId: "claude_main", model: "claude-test" } },
+];
+
+async function setup({ projects = [], launch, threads = THREADS, t3Projects } = {}) {
   const f = await fixture(projects);
   const folder = join(f.base, "Demo App");
   await mkdir(folder);
@@ -33,7 +39,8 @@ async function setup({ projects = [], launch } = {}) {
   const t3 = async (work) =>
     work(async (tool, input) => {
       calls.push([tool, input]);
-      if (tool === "t3_project_list") return { projects: [{ id: "p-other", title: "Other", workspaceRoot: f.base + "/x" }, { id: "p-demo", title: "Demo", workspaceRoot: folder }] };
+      if (tool === "t3_project_list") return { projects: t3Projects ?? [{ id: "p-other", title: "Other", workspaceRoot: f.base + "/x" }, { id: "p-demo", title: "Demo", workspaceRoot: folder }] };
+      if (tool === "t3_thread_list") return { threads: input.projectId === "p-demo" ? threads : [] };
       if (launch) return launch(input);
       return { threadId: `thread-${input.title}`, link: `t3://thread/${input.title}` };
     });
@@ -48,7 +55,7 @@ test("init with flags creates the coordinator, writes the reminders, then config
   const code = await main(["init", "--name", "demo", "--rules-file", rulesFile, "--no-memory", "--coordinator", "codex_main", "--yes"], { ...streams, t3: f.t3 });
   assert.equal(code, 0, streams.stderr.text);
   const launches = f.calls.filter(([tool]) => tool === "t3_thread_launch");
-  assert.deepEqual(launches, [["t3_thread_launch", { projectId: "p-demo", title: "Orchestration", modelSelection: { instanceId: "codex_main" } }]]);
+  assert.deepEqual(launches, [["t3_thread_launch", { projectId: "p-demo", title: "Orchestration", modelSelection: { instanceId: "codex_main", model: "gpt-codex-test" } }]]);
   const dir = join(f.home, "projects", "demo");
   assert.deepEqual((await readdir(dir)).sort(), ["coordinator.md", "worker-manual.md", "worker.md"]);
   const coordinator = await readFile(join(dir, "coordinator.md"), "utf8");
@@ -70,7 +77,7 @@ test("--memory copies the library and launches the memory thread with its schedu
   const library = join(f.home, "projects", "demo", "library");
   assert.match(await readFile(join(library, "MEMORY.md"), "utf8"), /^# demo memory/);
   const memory = f.calls.find(([tool, input]) => tool === "t3_thread_launch" && input.title === "Memory")[1];
-  assert.equal(memory.modelSelection.instanceId, "claude_main");
+  assert.deepEqual(memory.modelSelection, { instanceId: "claude_main", model: "claude-test" });
   assert.match(memory.message, /everyMs: 600000/);
   assert.match(memory.message, /skills\/memory\/SKILL\.md/);
   const project = JSON.parse(await readFile(join(f.home, "config.json"), "utf8")).projects[0];
@@ -116,18 +123,108 @@ test("T3 not running prints the setup prompt", async () => {
   assert.match(streams.stderr.text, /SKILL\.md and follow it/);
 });
 
-test("interactive init asks name, rules, memory, interval, coordinator and memory instance in order", async () => {
+test("interactive init asks name, rules, memory, interval, then each instance and its model in order", async () => {
   const f = await setup();
-  const streams = io({ env: f.env, cwd: f.folder, tty: true, answers: "\nUse pnpm; Reply in Turkish\ny\n15\ncodex_main\n\ny\n" });
+  const streams = io({ env: f.env, cwd: f.folder, tty: true, answers: "\nUse pnpm; Reply in Turkish\ny\n15\ncodex_main\n\n\n\ny\n" });
   const code = await main(["init"], { ...streams, t3: f.t3 });
   assert.equal(code, 0, streams.stdout.text + streams.stderr.text);
-  const prompts = [...streams.stdout.text.matchAll(/(Project name|Project rules|Enable long-term memory|Memory pass every|Coordinator instance|Memory thread instance)/g)].map((m) => m[1]);
-  assert.deepEqual(prompts, ["Project name", "Project rules", "Enable long-term memory", "Memory pass every", "Coordinator instance", "Memory thread instance"]);
+  const prompts = [...streams.stdout.text.matchAll(/(Project name|Project rules|Enable long-term memory|Memory pass every|Coordinator instance|Coordinator model|Memory thread instance|Memory thread model)/g)].map((m) => m[1]);
+  assert.deepEqual(prompts, ["Project name", "Project rules", "Enable long-term memory", "Memory pass every", "Coordinator instance", "Coordinator model", "Memory thread instance", "Memory thread model"]);
+  assert.match(streams.stdout.text, /Coordinator model for codex_main \[gpt-codex-test\]/);
+  assert.match(streams.stdout.text, /Memory thread model for codex_main \[gpt-codex-test\]/);
   assert.match(streams.stdout.text, /Project name \[demo-app\]/);
   const project = JSON.parse(await readFile(join(f.home, "config.json"), "utf8")).projects[0];
   assert.equal(project.name, "demo-app");
   const memory = f.calls.find(([tool, input]) => tool === "t3_thread_launch" && input.title === "Memory")[1];
-  assert.equal(memory.modelSelection.instanceId, "codex_main");
+  assert.deepEqual(memory.modelSelection, { instanceId: "codex_main", model: "gpt-codex-test" });
   assert.match(memory.message, /everyMs: 900000/);
   assert.match(await readFile(join(f.home, "projects", "demo-app", "worker.md"), "utf8"), /- Use pnpm\n- Reply in Turkish\n$/);
+});
+
+test("--coordinator-model and --memory-model are sent as typed, also on different instances", async () => {
+  const f = await setup({ threads: [] });
+  const streams = io({ env: f.env, cwd: f.folder });
+  const code = await main(
+    ["init", "--name", "demo", "--memory", "--coordinator", "claude_main", "--coordinator-model", "claude-opus-x", "--memory-provider", "codex_main", "--memory-model", "gpt-y", "--yes"],
+    { ...streams, t3: f.t3 },
+  );
+  assert.equal(code, 0, streams.stderr.text);
+  const launches = Object.fromEntries(f.calls.filter(([tool]) => tool === "t3_thread_launch").map(([, input]) => [input.title, input.modelSelection]));
+  assert.deepEqual(launches, { Orchestration: { instanceId: "claude_main", model: "claude-opus-x" }, Memory: { instanceId: "codex_main", model: "gpt-y" } });
+  assert.match(streams.stdout.text, /Coordinator on claude_main \(claude-opus-x\); memory every 10 min on codex_main \(gpt-y\)/);
+});
+
+test("the memory thread on the coordinator's instance gets the coordinator's model", async () => {
+  const f = await setup({ threads: [] });
+  const streams = io({ env: f.env, cwd: f.folder });
+  const code = await main(["init", "--name", "demo", "--memory", "--coordinator-model", "claude-typed", "--yes"], { ...streams, t3: f.t3 });
+  assert.equal(code, 0, streams.stderr.text);
+  const memory = f.calls.find(([tool, input]) => tool === "t3_thread_launch" && input.title === "Memory")[1];
+  assert.deepEqual(memory.modelSelection, { instanceId: "claude_main", model: "claude-typed" });
+});
+
+test("the default model also comes from a T3 project's defaultModelSelection or another project's threads", async () => {
+  const f = await setup({ threads: [] });
+  const projects = [
+    { id: "p-other", title: "Other", workspaceRoot: f.base + "/x", defaultModelSelection: { instanceId: "claude_main", model: "claude-from-project" } },
+    { id: "p-demo", title: "Demo", workspaceRoot: f.folder },
+  ];
+  const t3 = async (work) =>
+    work(async (tool, input) => {
+      f.calls.push([tool, input]);
+      if (tool === "t3_project_list") return { projects };
+      if (tool === "t3_thread_list") return { threads: input.projectId === "p-other" ? [{ threadId: "o", modelSelection: { instanceId: "codex_main", model: "gpt-from-other" } }] : [] };
+      return { threadId: `thread-${input.title}`, link: null };
+    });
+  const streams = io({ env: f.env, cwd: f.folder });
+  const code = await main(["init", "--name", "demo", "--memory", "--memory-provider", "codex_main", "--yes"], { ...streams, t3 });
+  assert.equal(code, 0, streams.stderr.text);
+  const launches = Object.fromEntries(f.calls.filter(([tool]) => tool === "t3_thread_launch").map(([, input]) => [input.title, input.modelSelection]));
+  assert.deepEqual(launches, { Orchestration: { instanceId: "claude_main", model: "claude-from-project" }, Memory: { instanceId: "codex_main", model: "gpt-from-other" } });
+});
+
+test("without a model and no terminal, init stops before T3 and writes nothing", async () => {
+  const f = await setup({ threads: [] });
+  const before = await readFile(join(f.home, "config.json"), "utf8");
+  const streams = io({ env: f.env, cwd: f.folder });
+  assert.equal(await main(["init", "--name", "demo", "--no-memory", "--yes"], { ...streams, t3: f.t3 }), 2);
+  assert.match(streams.stderr.text, /T3 needs a model for claude_main\. Pass --coordinator-model <model>/);
+  assert.deepEqual(f.calls.filter(([tool]) => tool === "t3_thread_launch"), []);
+  assert.equal(await readFile(join(f.home, "config.json"), "utf8"), before);
+  await assert.rejects(readdir(join(f.home, "projects", "demo")));
+});
+
+test("without a default, the terminal asks for the model and an empty answer is refused", async () => {
+  const f = await setup({ threads: [] });
+  const typed = io({ env: f.env, cwd: f.folder, tty: true, answers: "claude-typed\n" });
+  assert.equal(await main(["init", "--name", "demo", "--no-memory", "--coordinator", "claude_main", "--yes"], { ...typed, t3: f.t3 }), 0, typed.stderr.text);
+  assert.match(typed.stdout.text, /Coordinator model for claude_main \(the name in T3's model picker\): /);
+  const launch = f.calls.find(([tool]) => tool === "t3_thread_launch")[1];
+  assert.deepEqual(launch.modelSelection, { instanceId: "claude_main", model: "claude-typed" });
+
+  const g = await setup({ threads: [] });
+  const empty = io({ env: g.env, cwd: g.folder, tty: true, answers: "\n" });
+  assert.equal(await main(["init", "--name", "demo", "--no-memory", "--coordinator", "claude_main", "--yes"], { ...empty, t3: g.t3 }), 2);
+  assert.match(empty.stderr.text, /T3 needs a model for claude_main/);
+  assert.deepEqual(g.calls.filter(([tool]) => tool === "t3_thread_launch"), []);
+});
+
+test("T3 being unable to list threads only drops the default", async () => {
+  const f = await setup();
+  const t3 = async (work) =>
+    work(async (tool, input) => {
+      if (tool === "t3_thread_list") throw new Error("scope missing");
+      return f.t3((call) => call(tool, input));
+    });
+  const streams = io({ env: f.env, cwd: f.folder });
+  assert.equal(await main(["init", "--name", "demo", "--no-memory", "--coordinator-model", "m1", "--yes"], { ...streams, t3 }), 0, streams.stderr.text);
+});
+
+test("in a terminal, --yes takes the default model without asking", async () => {
+  const f = await setup();
+  const streams = io({ env: f.env, cwd: f.folder, tty: true, answers: "" });
+  assert.equal(await main(["init", "--name", "demo", "--no-memory", "--yes"], { ...streams, t3: f.t3 }), 0, streams.stderr.text);
+  assert.doesNotMatch(streams.stdout.text, /Coordinator model for/);
+  const launch = f.calls.find(([tool]) => tool === "t3_thread_launch")[1];
+  assert.deepEqual(launch.modelSelection, { instanceId: "claude_main", model: "claude-test" });
 });

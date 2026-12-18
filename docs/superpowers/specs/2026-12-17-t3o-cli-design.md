@@ -187,8 +187,13 @@ Run in the target repository's folder. Steps, each shown before it happens:
    coordinator's provider instance (from `~/.t3/userdata/settings.json` `providerInstances`), and
    the memory thread's. `repoPath` is this folder; rules capture is on when it is a git work tree.
    Each question has a flag (`--name`, `--rules-file`, `--memory/--no-memory`,
-   `--memory-every`, `--coordinator <instance>`, `--memory-provider <instance>`) so `init` can run
-   without questions.
+   `--memory-every`, `--coordinator <instance>`, `--coordinator-model <model>`,
+   `--memory-provider <instance>`, `--memory-model <model>`) so `init` can run without questions.
+   T3 refuses a `modelSelection` without `model` (live check, 2026-12-18), so each launch sends
+   one: the flag, else the answer, whose default is the model T3 last used on that instance (a
+   project's `defaultModelSelection` or a thread's `modelSelection`, this folder's project first).
+   The memory thread on the coordinator's instance defaults to the coordinator's model. With no
+   default and no terminal, `init` stops with a usage error before calling T3.
 4. Create the coordinator with `t3_thread_launch` (title `Orchestration`, no message), write the
    three reminders from the templates, the library from `templates/library/` when memory is on,
    and the `config.json` entry (backup first, `excludedThreadIds: []`: there is no setup thread).

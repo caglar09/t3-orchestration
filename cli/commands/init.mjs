@@ -12,6 +12,7 @@ import { instances, readSettings } from "../claude-settings.mjs";
 import { ask, confirm } from "../confirm.mjs";
 import { readConfig, writeConfig } from "../context.mjs";
 import { UsageError } from "../errors.mjs";
+import { modelFinder } from "../models.mjs";
 import { projectForFolder } from "../scope.mjs";
 import { listT3Projects, projectFolder, projectId, projectTitle } from "../t3.mjs";
 import { copyLibrary, memoryMessage, renderReminders } from "../templates.mjs";
@@ -30,9 +31,16 @@ async function gitRoot(context) {
   return result.code === 0 ? realpath(result.stdout.trim()) : null;
 }
 
-/** The T3 project for `folder`: the deepest one whose folder contains it, else --t3-project, else a pick. */
+/**
+ * The T3 project for `folder` (the deepest one whose folder contains it, else --t3-project, else a
+ * pick), with T3's whole project list.
+ */
 async function findT3Project(context, folder, flags) {
   const list = await listT3Projects(context);
+  return { project: await pickT3Project(context, folder, flags, list), list };
+}
+
+async function pickT3Project(context, folder, flags, list) {
   if (flags["t3-project"]) {
     const named = list.find((project) => projectId(project) === flags["t3-project"]);
     if (!named) throw new UsageError(`T3 has no project ${flags["t3-project"]}.`);
@@ -68,7 +76,25 @@ function pickInstance(choices, wanted, what) {
   return choices[0];
 }
 
-async function answers(context, flags, folder) {
+/**
+ * The model for `instance`: the flag, else a typed answer (default: the model T3 last used on that
+ * instance), else that default. With --yes the default is taken without asking; a terminal is
+ * still asked when there is none. T3 refuses a launch without a model, so none is a usage error.
+ */
+async function pickModel(context, { flag, flagName, what, instance, fallbackModel, interactive, find }) {
+  if (flag) return flag;
+  const [id, { driver }] = instance;
+  const found = fallbackModel ?? (await find(id, driver));
+  let model = found;
+  if (interactive || (context.isTTY && !found)) {
+    const prompt = found ? `${what} model for ${id} [${found}] ` : `${what} model for ${id} (the name in T3's model picker): `;
+    model = (await ask(context, prompt)) || found;
+  }
+  if (!model) throw new UsageError(`T3 needs a model for ${id}. Pass ${flagName} <model> (the name in T3's model picker for that instance).`);
+  return model;
+}
+
+async function answers(context, flags, folder, find) {
   const settings = await readSettings(context);
   const choices = instances(settings).filter(([, instance]) => instance.driver === "claudeAgent" || instance.driver === "codex");
   if (choices.length === 0) throw new Error("T3's settings have no enabled Claude or Codex instance to run the coordinator.");
@@ -90,12 +116,32 @@ async function answers(context, flags, folder) {
 
   const ids = choices.map(([id]) => id).join(", ");
   const coordinator = pickInstance(choices, flags.coordinator ?? (await question(`Coordinator instance (${ids})`, choices[0][0])), "coordinator");
+  const coordinatorModel = await pickModel(context, {
+    flag: flags["coordinator-model"],
+    flagName: "--coordinator-model",
+    what: "Coordinator",
+    instance: coordinator,
+    interactive,
+    find,
+  });
   let memoryInstance = null;
-  if (memory) memoryInstance = pickInstance(choices, flags["memory-provider"] ?? (await question(`Memory thread instance (${ids})`, coordinator[0])), "memory");
-  return { name, rules, memory, everyMs: Math.round(minutes * 60_000), coordinator, memoryInstance };
+  let memoryModel = null;
+  if (memory) {
+    memoryInstance = pickInstance(choices, flags["memory-provider"] ?? (await question(`Memory thread instance (${ids})`, coordinator[0])), "memory");
+    memoryModel = await pickModel(context, {
+      flag: flags["memory-model"],
+      flagName: "--memory-model",
+      what: "Memory thread",
+      instance: memoryInstance,
+      fallbackModel: memoryInstance[0] === coordinator[0] ? coordinatorModel : null,
+      interactive,
+      find,
+    });
+  }
+  return { name, rules, memory, everyMs: Math.round(minutes * 60_000), coordinator, coordinatorModel, memoryInstance, memoryModel };
 }
 
-const selection = ([id], model) => ({ instanceId: id, ...(model ? { model } : {}) });
+const selection = ([id], model) => ({ instanceId: id, model });
 const threadOf = (result) => ({ threadId: result?.threadId ?? result?.thread?.id ?? result?.id, link: result?.link ?? result?.url ?? null });
 
 export async function run(_name, _args, flags, context) {
@@ -113,8 +159,9 @@ export async function run(_name, _args, flags, context) {
   }
 
   let t3Project;
+  let t3Projects;
   try {
-    t3Project = await findT3Project(context, folder, flags);
+    ({ project: t3Project, list: t3Projects } = await findT3Project(context, folder, flags));
   } catch (error) {
     if (error instanceof UsageError) throw error;
     context.err(error.message);
@@ -128,7 +175,7 @@ export async function run(_name, _args, flags, context) {
     return 1;
   }
 
-  const answer = await answers(context, flags, repoPath);
+  const answer = await answers(context, flags, repoPath, modelFinder(context, t3Projects, id));
   if (config.projects.some((project) => project?.name === answer.name)) {
     context.err(`A project named ${answer.name} is already registered.`);
     return 1;
@@ -141,7 +188,9 @@ export async function run(_name, _args, flags, context) {
   const libraryPath = answer.memory ? join(projectDir, "library") : null;
 
   context.out(`Project ${answer.name}: T3 project ${projectTitle(t3Project)}, folder ${repoPath}`);
-  context.out(`Coordinator on ${answer.coordinator[0]}; memory ${answer.memory ? `every ${answer.everyMs / 60_000} min on ${answer.memoryInstance[0]}` : "off"}; ${answer.rules.length} rule(s).`);
+  context.out(
+    `Coordinator on ${answer.coordinator[0]} (${answer.coordinatorModel}); memory ${answer.memory ? `every ${answer.everyMs / 60_000} min on ${answer.memoryInstance[0]} (${answer.memoryModel})` : "off"}; ${answer.rules.length} rule(s).`,
+  );
   if (!(await confirm(context, "Create the coordinator thread and register the project?", { yes: flags.yes }))) {
     context.out("Nothing changed.");
     return 0;
@@ -151,7 +200,7 @@ export async function run(_name, _args, flags, context) {
   try {
     coordinator = threadOf(
       await context.t3((call) =>
-        call("t3_thread_launch", { projectId: id, title: "Orchestration", modelSelection: selection(answer.coordinator, flags["coordinator-model"]) }),
+        call("t3_thread_launch", { projectId: id, title: "Orchestration", modelSelection: selection(answer.coordinator, answer.coordinatorModel) }),
       ),
     );
     if (!coordinator.threadId) throw new Error("T3 returned no thread id.");
@@ -184,7 +233,7 @@ export async function run(_name, _args, flags, context) {
     const message = memoryMessage({ projectName: answer.name, pluginRoot: context.pluginRoot, everyMs: answer.everyMs });
     try {
       const memory = threadOf(
-        await context.t3((call) => call("t3_thread_launch", { projectId: id, title: "Memory", message, modelSelection: selection(answer.memoryInstance) })),
+        await context.t3((call) => call("t3_thread_launch", { projectId: id, title: "Memory", message, modelSelection: selection(answer.memoryInstance, answer.memoryModel) })),
       );
       memoryThreadId = memory.threadId ?? null;
       context.out(`Memory thread: ${memory.link ?? memoryThreadId} (it creates its own schedule; check it there)`);

@@ -84,7 +84,8 @@ in the project and continue there.
      be changed with `capture` (`rulesFile`, `decisionsDir`, `maxRules` 40, `commit`
      `current-branch` or `none`). Without it, capture stays off.
    - which provider instance runs the coordinator (Claude or Codex, from `orchestrator_capabilities`
-     or T3's settings), and the memory thread if enabled.
+     or T3's settings), and the memory thread if enabled, each with its model: T3 refuses a
+     `modelSelection` without `model`.
 3. If `~/.t3-orchestration/config.json` already lists this `projectId` or `name`, stop and ask
    whether to replace it, instead of creating a second coordinator.
 
@@ -92,7 +93,7 @@ in the project and continue there.
 
 Create it idle, without a first message, so that its first turn already receives its reminder:
 `t3_thread_launch` with the `projectId`, the title `Orchestration`, no `message`, and the chosen
-coordinator provider as `modelSelection`. Keep the
+coordinator provider and model as `modelSelection` (`{instanceId, model}`). Keep the
 returned `threadId` and `link`. Suggest the user pins it.
 
 ## 4. Write the files
@@ -126,7 +127,7 @@ returned `threadId` and `link`. Suggest the user pins it.
 ## 5. Create the memory thread (optional)
 
 A schedule runs in the thread that creates it, so the memory thread creates its own. It can run
-on Claude or Codex: pass the user's choice as `modelSelection`. Launch it with `t3_thread_launch`
+on Claude or Codex: pass the user's choice as `modelSelection`, with its `model`. Launch it with `t3_thread_launch`
 in the same project, titled `Memory`, with this first message, filled in:
 
 > You are the memory thread of `<name>`. Create your own schedule with `schedule_task`:
