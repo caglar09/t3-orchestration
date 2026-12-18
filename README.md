@@ -154,9 +154,11 @@ hooks and T3's `t3` CLI on the PATH. For OpenCode: OpenCode V2 (tested on 2.4.5)
      whether the plugin loaded, which T3 thread each session is and each signal.
 3. In your project's folder, run `t3o init`. It finds the folder's T3 project, asks for a
    project name, the project's rules, whether to enable memory, which instance runs the
-   coordinator and the memory thread, and the model of each (T3 needs one; the default is the
-   model T3 last used on that instance, and with no default you type the name shown in T3's model
-   picker). Then it creates the coordinator thread, the reminders, the memory thread and the
+   coordinator and the memory thread, and the model of each (T3 needs one). Instances and models
+   are pick lists (arrow keys, Enter): the instances come from T3's settings, the models from T3
+   (`orchestrator_capabilities`, else `~/.t3/userdata/model-manifest.json`), with the model T3
+   last used on that instance marked. When T3 lists no model for an instance, you type the name
+   shown in T3's model picker. Then it creates the coordinator thread, the reminders, the memory thread and the
    config entry. Without a terminal, pass the answers as flags, for example
    `t3o init --yes --coordinator <instance> --coordinator-model <model> --memory
    --memory-provider <instance> --memory-model <model>`. Without the command, or if T3 refuses to create the thread, open a new Claude or

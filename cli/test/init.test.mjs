@@ -29,7 +29,7 @@ const THREADS = [
   { threadId: "old-2", modelSelection: { instanceId: "claude_main", model: "claude-test" } },
 ];
 
-async function setup({ projects = [], launch, threads = THREADS, t3Projects } = {}) {
+async function setup({ projects = [], launch, threads = THREADS, t3Projects, capabilities } = {}) {
   const f = await fixture(projects);
   const folder = join(f.base, "Demo App");
   await mkdir(folder);
@@ -41,6 +41,10 @@ async function setup({ projects = [], launch, threads = THREADS, t3Projects } = 
       calls.push([tool, input]);
       if (tool === "t3_project_list") return { projects: t3Projects ?? [{ id: "p-other", title: "Other", workspaceRoot: f.base + "/x" }, { id: "p-demo", title: "Demo", workspaceRoot: folder }] };
       if (tool === "t3_thread_list") return { threads: input.projectId === "p-demo" ? threads : [] };
+      if (tool === "orchestrator_capabilities") {
+        if (!capabilities) throw new Error("unknown tool");
+        return capabilities;
+      }
       if (launch) return launch(input);
       return { threadId: `thread-${input.title}`, link: `t3://thread/${input.title}` };
     });
@@ -198,7 +202,7 @@ test("without a default, the terminal asks for the model and an empty answer is 
   const f = await setup({ threads: [] });
   const typed = io({ env: f.env, cwd: f.folder, tty: true, answers: "claude-typed\n" });
   assert.equal(await main(["init", "--name", "demo", "--no-memory", "--coordinator", "claude_main", "--yes"], { ...typed, t3: f.t3 }), 0, typed.stderr.text);
-  assert.match(typed.stdout.text, /Coordinator model for claude_main \(the name in T3's model picker\): /);
+  assert.match(typed.stdout.text, /T3 lists no models for claude_main; type the name shown in T3's model picker\.\nCoordinator model for claude_main: /);
   const launch = f.calls.find(([tool]) => tool === "t3_thread_launch")[1];
   assert.deepEqual(launch.modelSelection, { instanceId: "claude_main", model: "claude-typed" });
 
@@ -227,4 +231,73 @@ test("in a terminal, --yes takes the default model without asking", async () => 
   assert.doesNotMatch(streams.stdout.text, /Coordinator model for/);
   const launch = f.calls.find(([tool]) => tool === "t3_thread_launch")[1];
   assert.deepEqual(launch.modelSelection, { instanceId: "claude_main", model: "claude-test" });
+});
+
+const CAPABILITIES = {
+  providers: [
+    { instanceId: "claude_main", driver: "claudeAgent", models: [{ slug: "claude-a", name: "Claude A" }, { slug: "claude-test", name: "Claude Test" }] },
+    { instanceId: "codex_main", driver: "codex", models: ["gpt-1", "gpt-codex-test"] },
+  ],
+};
+
+test("in a terminal, instances and models are pick lists from T3, the last used model marked", async () => {
+  const f = await setup({ capabilities: CAPABILITIES });
+  // name, rules, memory, interval, coordinator instance (1), its model (Enter), memory instance (2), its model (1)
+  const streams = io({ env: f.env, cwd: f.folder, tty: true, answers: "\n\ny\n60\n1\n\n2\n1\ny\n" });
+  const code = await main(["init"], { ...streams, t3: f.t3 });
+  assert.equal(code, 0, streams.stdout.text + streams.stderr.text);
+  assert.match(streams.stdout.text, /Coordinator instance\n  1\) claude_main  claudeAgent  \(default\)\n  2\) codex_main  codex\n/);
+  assert.match(streams.stdout.text, /Coordinator model for claude_main\n  1\) claude-a  Claude A\n  2\) claude-test  Claude Test · last used  \(default\)\n  3\) Another model \(type its name\)\n/);
+  assert.match(streams.stdout.text, /Memory thread model for codex_main\n  1\) gpt-1\n  2\) gpt-codex-test  last used  \(default\)\n/);
+  const launches = Object.fromEntries(f.calls.filter(([tool]) => tool === "t3_thread_launch").map(([, input]) => [input.title, input.modelSelection]));
+  assert.deepEqual(launches, { Orchestration: { instanceId: "claude_main", model: "claude-test" }, Memory: { instanceId: "codex_main", model: "gpt-1" } });
+});
+
+test("Another model asks for its name; a last used model T3 no longer lists is still offered first", async () => {
+  const f = await setup({ capabilities: { providers: [{ instanceId: "claude_main", driver: "claudeAgent", models: ["claude-new"] }] } });
+  const streams = io({ env: f.env, cwd: f.folder, tty: true, answers: "\n3\nclaude-typed\ny\n" });
+  assert.equal(await main(["init", "--name", "demo", "--no-memory", "--coordinator", "claude_main"], { ...streams, t3: f.t3 }), 0, streams.stderr.text);
+  assert.match(streams.stdout.text, /  1\) claude-test  last used  \(default\)\n  2\) claude-new\n  3\) Another model/);
+  assert.equal(f.calls.find(([tool]) => tool === "t3_thread_launch")[1].modelSelection.model, "claude-typed");
+});
+
+test("with --yes and no last used model, T3's first listed model is taken", async () => {
+  const f = await setup({ threads: [], capabilities: CAPABILITIES });
+  const streams = io({ env: f.env, cwd: f.folder });
+  assert.equal(await main(["init", "--name", "demo", "--no-memory", "--yes"], { ...streams, t3: f.t3 }), 0, streams.stderr.text);
+  assert.deepEqual(f.calls.find(([tool]) => tool === "t3_thread_launch")[1].modelSelection, { instanceId: "claude_main", model: "claude-a" });
+});
+
+test("without orchestrator_capabilities the models come from T3's model manifest", async () => {
+  const f = await setup({ threads: [] });
+  await writeFile(
+    join(f.t3Home, "userdata", "model-manifest.json"),
+    JSON.stringify({ providers: { codex: { models: [{ slug: "gpt-old", status: "deprecated" }, { slug: "gpt-m", name: "GPT M" }] } }, currentModels: { codex: ["gpt-current"] } }),
+  );
+  const streams = io({ env: f.env, cwd: f.folder, tty: true, answers: "\n2\ny\n" });
+  assert.equal(await main(["init", "--name", "demo", "--no-memory", "--coordinator", "codex_main"], { ...streams, t3: f.t3 }), 0, streams.stderr.text);
+  assert.match(streams.stdout.text, /Coordinator model for codex_main \(from T3's model manifest\)\n  1\) gpt-current  \(default\)\n  2\) gpt-m  GPT M\n  3\) Another/);
+  assert.equal(f.calls.find(([tool]) => tool === "t3_thread_launch")[1].modelSelection.model, "gpt-m");
+});
+
+test("a pick that is not on the list is refused before T3 is called", async () => {
+  const f = await setup({ capabilities: CAPABILITIES });
+  const streams = io({ env: f.env, cwd: f.folder, tty: true, answers: "\n9\n" });
+  assert.equal(await main(["init", "--name", "demo", "--no-memory", "--coordinator", "claude_main"], { ...streams, t3: f.t3 }), 2);
+  assert.match(streams.stderr.text, /9 is not one of the 3 choices/);
+  assert.deepEqual(f.calls.filter(([tool]) => tool === "t3_thread_launch"), []);
+});
+
+test("a folder no T3 project has offers T3's projects as a pick list", async () => {
+  const f = await setup();
+  const elsewhere = [{ id: "p-a", title: "Alpha", workspaceRoot: "/nowhere/a" }, { id: "p-b", title: "Beta", workspaceRoot: "/nowhere/b" }];
+  const t3 = async (work) =>
+    work(async (tool, input) => {
+      if (tool === "t3_project_list") return { projects: elsewhere };
+      return f.t3((call) => call(tool, input));
+    });
+  const streams = io({ env: f.env, cwd: f.folder, tty: true, answers: "2\n" });
+  assert.equal(await main(["init", "--name", "demo", "--no-memory", "--coordinator-model", "m", "--yes"], { ...streams, t3 }), 0, streams.stderr.text);
+  assert.match(streams.stdout.text, /Which one is it\?\n  1\) Alpha  \/nowhere\/a  \(default\)\n  2\) Beta  \/nowhere\/b\n/);
+  assert.equal(f.calls.find(([tool]) => tool === "t3_thread_launch")[1].projectId, "p-b");
 });
