@@ -43,7 +43,9 @@ Skip this when this skill was invoked as `/t3-orchestration:setup`: the plugin i
 Otherwise the T3 Claude provider must start Claude Code with `--plugin-dir <plugin root>`.
 Prefer letting the user add it to the launch arguments of their Claude provider instance in T3
 Code's settings. If they ask you to do it: T3 stores it in `~/.t3/userdata/settings.json`, under
-`providerInstances.<id>.config.launchArgs` of an instance whose `driver` is `claudeAgent`. Back up
+`providerInstances.<id>.config.launchArgs` of **every** instance whose `driver` is `claudeAgent`
+(one per account: a worker on an instance without the flag gets no reminder and sends no signal;
+`t3o install claude` does them all). Back up
 the file, append the flag to the existing arguments without changing anything else, and show the
 diff. Only threads started afterwards load the plugin.
 

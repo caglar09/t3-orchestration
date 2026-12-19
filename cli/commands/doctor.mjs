@@ -3,7 +3,7 @@ import { access, readFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { readEndpoint, readToken } from "../../codex/t3-client.mjs";
-import { BEGIN, SERVER_NAME, codexHomes } from "../../codex/setup.mjs";
+import { codexHomes, codexHooked } from "../../codex/setup.mjs";
 import { configDir, loaderPath, loaderSource } from "../../opencode/setup.mjs";
 import { hasPluginDir, instances, readSettings, settingsPath } from "../claude-settings.mjs";
 import { readConfig } from "../context.mjs";
@@ -13,12 +13,6 @@ const exists = (path) => access(path).then(() => true, () => false);
 const read = (path) => readFile(path, "utf8").catch(() => "");
 const ok = (id, message) => ({ id, ok: true, level: "ok", message });
 const bad = (id, level, message, fix) => ({ id, ok: false, level, message, ...(fix ? { fix } : {}) });
-
-async function codexHooked(home) {
-  const config = await read(join(home, "config.toml"));
-  const hooks = await read(join(home, "hooks.json"));
-  return config.includes(BEGIN) && hooks.includes(`"server": "${SERVER_NAME}"`);
-}
 
 /** Whether the Codex hooks and the OpenCode loader are in place (self-update reinstalls those). */
 export async function installedProviders(context) {

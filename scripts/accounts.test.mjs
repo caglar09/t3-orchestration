@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { BEGIN, SERVER_NAME } from "../codex/setup.mjs";
 import { codexUsage, DRIVERS, readAccounts, recommend, report } from "./accounts.mjs";
 
 const account = (instanceId, sessionUsed, weeklyUsed) => ({
@@ -36,6 +37,46 @@ test("accounts are the enabled Claude instances of T3", async () => {
   assert.deepEqual(accounts.map((entry) => entry.instanceId), ["personal", "work"]);
   assert.equal(accounts[0].configDirectory, undefined);
   assert.match(accounts[1].configDirectory, /\/\.claude_work$/);
+});
+
+test("a Claude instance without --plugin-dir is reported and never recommended", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "t3o-"));
+  const settingsPath = join(directory, "settings.json");
+  const write = (instances) => writeFile(settingsPath, JSON.stringify({ providerInstances: instances }));
+  await write({
+    loaded: { driver: "claudeAgent", config: { launchArgs: "--plugin-dir /p" } },
+    bare: { driver: "claudeAgent" },
+  });
+  const [loaded, bare] = await readAccounts(settingsPath, DRIVERS.claude, "/p");
+  assert.equal(loaded.pluginMissing, undefined);
+  assert.equal(bare.pluginMissing, true);
+  const usage = (weekly) => ({ weekly: { utilization: weekly, resets_at: null } });
+  const measured = [{ ...loaded, ...usage(10) }, { ...bare, ...usage(50) }];
+  assert.equal(recommend(measured).instanceId, "loaded");
+  assert.match(report(measured, recommend(measured)), /bare\):.*plugin not loaded/);
+
+  await write({ only: { driver: "claudeAgent" } });
+  const [only] = await readAccounts(settingsPath, DRIVERS.claude, "/p");
+  assert.equal(only.pluginMissing, undefined);
+});
+
+test("a Codex account whose home has no hooks is never recommended", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "t3o-"));
+  const hooked = join(directory, "hooked");
+  const bare = join(directory, "bare");
+  await mkdir(hooked);
+  await writeFile(join(hooked, "config.toml"), `${BEGIN}\n`);
+  await writeFile(join(hooked, "hooks.json"), `{"server": "${SERVER_NAME}"}`);
+  const settingsPath = join(directory, "settings.json");
+  await writeFile(settingsPath, JSON.stringify({ providerInstances: {
+    codex: { driver: "codex", config: { homePath: hooked } },
+    // Setup writes to homePath only, so that is what is checked, not the shadow home.
+    shared: { driver: "codex", config: { homePath: hooked, shadowHomePath: join(directory, "shadow") } },
+    codex_2: { driver: "codex", config: { homePath: bare } },
+  } }));
+  const accounts = await readAccounts(settingsPath, DRIVERS.codex);
+  assert.deepEqual(accounts.map((entry) => entry.pluginMissing ?? false), [false, false, true]);
+  assert.match(report(accounts, null, "Codex accounts:"), /codex_2\):.*plugin not loaded.*install codex/);
 });
 
 test("Codex accounts use the shadow home, else the Codex home", async () => {

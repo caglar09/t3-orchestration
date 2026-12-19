@@ -48,7 +48,13 @@ export async function codexHomes({ settingsPath = join(t3Home(), "userdata", "se
   return [...homes];
 }
 
-function defaultCodexHome(environment) {
+/** Whether a Codex home has the `t3o` server and its hooks (Codex still has to trust them). */
+export async function codexHooked(home) {
+  const read = (file) => readFile(join(home, file), "utf8").catch(() => "");
+  return (await read("config.toml")).includes(BEGIN) && (await read("hooks.json")).includes(`"server": "${SERVER_NAME}"`);
+}
+
+export function defaultCodexHome(environment) {
   return environment.CODEX_HOME?.trim() ? expandHome(environment.CODEX_HOME.trim()) : join(homedir(), ".codex");
 }
 

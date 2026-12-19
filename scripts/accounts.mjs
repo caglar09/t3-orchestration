@@ -15,6 +15,10 @@
  * else its `homePath` (CODEX_HOME). Usage comes from `codex app-server`'s
  * `account/rateLimits/read` (5-hour and weekly windows), without starting a thread.
  *
+ * When some accounts of a provider have the plugin (Claude: `--plugin-dir` in the instance;
+ * Codex: hooks in its `homePath`, where setup writes them) and others do not, the others are
+ * reported and never recommended: a worker there would send no signal.
+ *
  * If a probe fails, the account is reported as unknown and the coordinator falls back to its
  * default instance.
  */
@@ -22,8 +26,12 @@ import { spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { hasPluginDir } from "../cli/claude-settings.mjs";
+import { codexHooked, defaultCodexHome } from "../codex/setup.mjs";
+
+const PLUGIN_ROOT = fileURLToPath(new URL("..", import.meta.url)).replace(/[\\/]$/, "");
 const SETTINGS_PATH = resolve(homedir(), ".t3/userdata/settings.json");
 const PROBE_TIMEOUT_MS = 15_000;
 // Above these utilizations an account is kept in reserve: a worker could stop mid-task.
@@ -32,11 +40,16 @@ const WEEKLY_LIMIT_PERCENT = 97;
 
 export const DRIVERS = { claude: "claudeAgent", codex: "codex" };
 
-export async function readAccounts(settingsPath = SETTINGS_PATH, driver = DRIVERS.claude) {
+export async function readAccounts(settingsPath = SETTINGS_PATH, driver = DRIVERS.claude, pluginRoot = PLUGIN_ROOT) {
   const settings = JSON.parse(await readFile(settingsPath, "utf8"));
-  return Object.entries(settings.providerInstances ?? {})
-    .filter(([, instance]) => instance.driver === driver && instance.enabled !== false)
-    .map(([instanceId, instance]) => ({
+  const instances = Object.entries(settings.providerInstances ?? {})
+    .filter(([, instance]) => instance.driver === driver && instance.enabled !== false);
+  const loaded = await Promise.all(instances.map(([, instance]) => driver === DRIVERS.codex
+    ? codexHooked(configDirectoryOf(instance.config?.homePath) ?? defaultCodexHome(process.env))
+    : hasPluginDir(instance.config?.launchArgs, pluginRoot)));
+  // Loaded nowhere means not set up this way (or not at all): nothing to tell the accounts apart.
+  const someLoaded = loaded.some(Boolean);
+  return instances.map(([instanceId, instance], index) => ({
       instanceId,
       driver,
       label: instance.displayName ?? instanceId,
@@ -44,6 +57,7 @@ export async function readAccounts(settingsPath = SETTINGS_PATH, driver = DRIVER
         ? configDirectoryOf(instance.config?.shadowHomePath) ?? configDirectoryOf(instance.config?.homePath)
         : configDirectoryOf(instance.config?.homePath),
       ...(driver === DRIVERS.codex ? { binaryPath: instance.config?.binaryPath?.trim() || "codex" } : {}),
+      ...(someLoaded && !loaded[index] ? { pluginMissing: true } : {}),
     }));
 }
 
@@ -165,6 +179,7 @@ async function probeCodexUsage(account) {
  */
 export function recommend(accounts) {
   const usable = accounts.filter((account) =>
+    !account.pluginMissing &&
     account.weekly?.utilization != null &&
     account.weekly.utilization < WEEKLY_LIMIT_PERCENT &&
     (account.session?.utilization ?? 0) < SESSION_LIMIT_PERCENT);
@@ -178,10 +193,16 @@ function formatWindow(window) {
   return `${Math.round(window.utilization)}% used${reset}`;
 }
 
+function installCommand(account) {
+  const provider = account.driver === DRIVERS.codex ? "codex" : "claude";
+  return `node "${PLUGIN_ROOT}/bin/t3o.mjs" install ${provider}`;
+}
+
 export function report(accounts, choice, heading = "Claude accounts:") {
   const lines = accounts.map((account) =>
     `- ${account.label} (${account.instanceId}): session ${formatWindow(account.session)}; ` +
-    `week ${formatWindow(account.weekly)}${account.error ? `; usage unavailable (${account.error})` : ""}`);
+    `week ${formatWindow(account.weekly)}${account.error ? `; usage unavailable (${account.error})` : ""}` +
+    `${account.pluginMissing ? `; plugin not loaded, workers there send no signal (run \`${installCommand(account)}\`)` : ""}`);
   const verdict = choice
     ? `Launch on instanceId "${choice.instanceId}" (${choice.label}): the emptiest account that can still work.`
     : "No account is clearly usable: keep the default instance and tell the user.";
