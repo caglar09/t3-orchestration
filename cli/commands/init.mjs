@@ -14,6 +14,7 @@ import { ask, confirm } from "../confirm.mjs";
 import { readConfig, writeConfig } from "../context.mjs";
 import { UsageError } from "../errors.mjs";
 import { modelFinder } from "../models.mjs";
+import { isCoordinatorDriver, memorySupport } from "../providers.mjs";
 import { select } from "../select.mjs";
 import { projectForFolder } from "../scope.mjs";
 import { listT3Projects, projectFolder, projectId, projectTitle } from "../t3.mjs";
@@ -67,18 +68,22 @@ async function pickT3Project(context, folder, flags, list) {
 }
 
 /**
- * The instance: the flag, else a pick from T3's enabled Claude and Codex instances (`initial`
- * marked) in a terminal, else `initial`.
+ * The instance: the flag, else a pick from `choices` (`initial` marked) in a terminal, else
+ * `initial`. `kinds` names the choices in errors; `extraHint` adds a word to an entry's hint.
  */
-async function pickInstance(context, choices, { wanted, what, title, initial, interactive }) {
+async function pickInstance(context, choices, { wanted, what, kinds, title, initial, interactive, extraHint = () => null }) {
   if (wanted) {
     const found = choices.find(([id]) => id === wanted);
-    if (!found) throw new UsageError(`No enabled Claude or Codex instance ${wanted} in T3's settings (${what}).`);
+    if (!found) throw new UsageError(`No enabled ${kinds ? `${kinds} ` : ""}instance ${wanted} in T3's settings (${what}).`);
     return found;
   }
   const start = Math.max(0, choices.findIndex(([id]) => id === initial));
   if (!interactive) return choices[start];
-  const items = choices.map(([id, instance]) => ({ label: id, value: id, hint: [instance.displayName, instance.driver].filter(Boolean).join(" · ") }));
+  const items = choices.map(([id, instance]) => ({
+    label: id,
+    value: id,
+    hint: [instance.displayName, instance.driver, extraHint(instance)].filter(Boolean).join(" · "),
+  }));
   return choices[await select(context, title, items, start)];
 }
 
@@ -118,7 +123,8 @@ async function pickModel(context, { flag, flagName, what, instance, fallbackMode
 
 async function answers(context, flags, folder, find, catalog) {
   const settings = await readSettings(context);
-  const choices = instances(settings).filter(([, instance]) => instance.driver === "claudeAgent" || instance.driver === "codex");
+  const enabled = instances(settings);
+  const choices = enabled.filter(([, instance]) => isCoordinatorDriver(instance.driver));
   if (choices.length === 0) throw new Error("T3's settings have no enabled Claude or Codex instance to run the coordinator.");
   const interactive = context.isTTY && !flags.yes;
   const question = async (prompt, fallbackValue) => (interactive ? (await ask(context, `${prompt} [${fallbackValue}] `)) || fallbackValue : fallbackValue);
@@ -139,6 +145,7 @@ async function answers(context, flags, folder, find, catalog) {
   const coordinator = await pickInstance(context, choices, {
     wanted: flags.coordinator,
     what: "coordinator",
+    kinds: "Claude or Codex",
     title: "Coordinator instance",
     initial: choices[0][0],
     interactive,
@@ -155,13 +162,18 @@ async function answers(context, flags, folder, find, catalog) {
   let memoryInstance = null;
   let memoryModel = null;
   if (memory) {
-    memoryInstance = await pickInstance(context, choices, {
+    // Any enabled instance can run the memory thread: it uses T3's tools and python3, not the plugin.
+    memoryInstance = await pickInstance(context, enabled, {
       wanted: flags["memory-provider"],
       what: "memory",
+      kinds: "",
       title: "Memory thread instance",
       initial: coordinator[0],
       interactive,
+      extraHint: (instance) => memorySupport(instance.driver).hint,
     });
+    const support = memorySupport(memoryInstance[1].driver);
+    if (support.note) context.out(support.note);
     memoryModel = await pickModel(context, {
       flag: flags["memory-model"],
       flagName: "--memory-model",
@@ -272,6 +284,12 @@ export async function run(_name, _args, flags, context) {
       );
       memoryThreadId = memory.threadId ?? null;
       context.out(`Memory thread: ${memory.link ?? memoryThreadId} (it creates its own schedule; check it there)`);
+      if (!memorySupport(answer.memoryInstance[1].driver).tested) {
+        context.out(
+          "Check its first answer: it should give a schedule id. If it says schedule_task is missing or it was asked for a permission, " +
+            "that provider cannot run passes on its own; passes then run only when you ask in that thread.",
+        );
+      }
     } catch (error) {
       context.err(`T3 could not create the memory thread: ${error.message}. Create a thread titled Memory and paste:\n${message}`);
     }

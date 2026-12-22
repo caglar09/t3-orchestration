@@ -84,8 +84,10 @@ in the project and continue there.
      be changed with `capture` (`rulesFile`, `decisionsDir`, `maxRules` 40, `commit`
      `current-branch` or `none`). Without it, capture stays off.
    - which provider instance runs the coordinator (Claude or Codex, from `orchestrator_capabilities`
-     or T3's settings), and the memory thread if enabled, each with its model: T3 refuses a
-     `modelSelection` without `model`.
+     or T3's settings), and the memory thread if enabled (any enabled instance: Claude, Codex,
+     OpenCode, Antigravity, …), each with its model: T3 refuses a `modelSelection` without
+     `model`. Only Claude and Codex have run the memory thread live; on another provider, say that
+     it needs T3's tools, `python3` and file access outside the project folder without prompts.
 3. If `~/.t3-orchestration/config.json` already lists this `projectId` or `name`, stop and ask
    whether to replace it, instead of creating a second coordinator.
 
@@ -127,13 +129,15 @@ returned `threadId` and `link`. Suggest the user pins it.
 ## 5. Create the memory thread (optional)
 
 A schedule runs in the thread that creates it, so the memory thread creates its own. It can run
-on Claude or Codex: pass the user's choice as `modelSelection`, with its `model`. Launch it with `t3_thread_launch`
+on any enabled instance (it needs no plugin): pass the user's choice as `modelSelection`, with its `model`. Launch it with `t3_thread_launch`
 in the same project, titled `Memory`, with this first message, filled in:
 
 > You are the memory thread of `<name>`. Create your own schedule with `schedule_task`:
 > `schedule: {type: "interval", everyMs: <interval in ms>}`, `bindToCurrentThread: true`, title
 > `<name> memory pass`, prompt `Read <plugin root>/skills/memory/SKILL.md and run one incremental pass.`
 > Report the schedule id and next run time, then stop. Do not run a pass yet.
+> T3's tools may carry a server prefix in your tool list (such as `t3-code-…_schedule_task`); use them under that name.
+> If you have no `schedule_task` at all, say exactly "No schedule_task in this thread" and stop: passes then run only when the user asks here.
 
 Then set `memoryThreadId` in `config.json` to the returned `threadId`. Read the memory thread to
 confirm the schedule exists; report its id or the failure exactly.
