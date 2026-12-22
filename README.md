@@ -64,8 +64,8 @@ The plugin has one implementation per provider, with the same rules (`scopeFor` 
 | :- | :- | :- | :- | :- | :- | :- |
 | Claude Code | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Codex | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| OpenCode V2 | ✅ | ✅ | ✅ | ✅ | not tested | — |
-| Other (Antigravity, …) | — | ✅ manual | pasted into the brief | the worker reports itself | — | — |
+| OpenCode V2 | ✅ | ✅ | ✅ | ✅ | selectable, not yet tried live | — |
+| Other (Antigravity, …) | — | ✅ manual | pasted into the brief | the worker reports itself | selectable, untested | — |
 
 **Who is who.** On every prompt the plugin identifies the current thread (see the table) and
 reads its creation metadata (`t3_thread_read`). Titles, folders and prompt text are never used:
@@ -93,7 +93,12 @@ threads, not inside a running thread, and it does not proxy or share credentials
 **Memory.** A memory thread runs on a T3 schedule (every 10 minutes by default). Each pass reads
 the project's changed threads, records sourced notes with `scripts/memory.py` (SQLite, idempotent
 notes, `supersedes` for corrections, revision-checked state) and maintains knowledge pages in a
-library folder. It runs on Claude or Codex and never messages other threads. The coordinator is told in its
+library folder. It never messages other threads. It needs no plugin, so any T3 instance can run it:
+it uses T3's own tools in its thread (`schedule_task`, `t3_thread_list`, `t3_thread_read`, under a
+`t3-code-…` prefix in OpenCode), `python3` in its shell, and file access to the plugin folder and
+the library without permission prompts, since passes run unattended. Claude and Codex have run it
+live; OpenCode and others such as Antigravity can be picked but are not yet tried. On a provider
+without `schedule_task`, the thread says so and passes run only when you ask in it. The coordinator is told in its
 reminder to read `MEMORY.md` and search the notes before briefing a topic, and to pass only the
 notes that apply to the worker; workers never read the library themselves.
 
@@ -154,7 +159,8 @@ hooks and T3's `t3` CLI on the PATH. For OpenCode: OpenCode V2 (tested on 2.4.5)
      whether the plugin loaded, which T3 thread each session is and each signal.
 3. In your project's folder, run `t3o init`. It finds the folder's T3 project, asks for a
    project name, the project's rules, whether to enable memory, which instance runs the
-   coordinator and the memory thread, and the model of each (T3 needs one). Instances and models
+   coordinator (Claude or Codex) and the memory thread (any enabled instance, including OpenCode
+   and Antigravity), and the model of each (T3 needs one). Instances and models
    are pick lists (arrow keys, Enter): the instances come from T3's settings, the models from T3
    (`orchestrator_capabilities`, else `~/.t3/userdata/model-manifest.json`), with the model T3
    last used on that instance marked. When T3 lists no model for an instance, you type the name

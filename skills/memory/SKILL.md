@@ -6,8 +6,12 @@ description: In T3 Code only, run one incremental pass of a project's long-term 
 # Long-term memory pass
 
 This skill belongs to the thread registered as `memoryThreadId` in
-`~/.t3-orchestration/config.json`. Check that the current thread id (`t3_thread_configure`) is that
-value; otherwise stop and say so. Read the project entry: `projectId`, `excludedThreadIds`,
+`~/.t3-orchestration/config.json`. Check that the current thread id is that value; otherwise stop
+and say so. Take the current id from `t3_thread_configure`, or else from the `T3CODE_THREAD_ID`
+environment variable in your shell (`echo "$T3CODE_THREAD_ID"`). When neither gives an id, go on
+only if this turn was started by the schedule titled `<name> memory pass` or by the user asking
+for a pass in this thread, and say in your answer that the thread id could not be checked. Read
+the project entry: `projectId`, `excludedThreadIds`,
 `coordinatorThreadId`, `libraryPath` and `repoPath` (if any).
 
 The memory thread maintains durable knowledge only. It never steers work, never relays between
@@ -16,7 +20,13 @@ the project's documentation and skills (see "Fix stale references"). It changes 
 configuration, permissions, global instructions, models or schedules; it runs no tests, builds or deployments, and creates no threads.
 
 `<plugin root>` is the t3-orchestration directory: `${CLAUDE_PLUGIN_ROOT}` in Claude Code, or the
-directory that contains this `skills/memory/SKILL.md` (Codex reads it by path).
+directory that contains this `skills/memory/SKILL.md` (other providers read it by path).
+
+The memory thread may run on any T3 provider (Claude, Codex, OpenCode, Antigravity, …): it needs
+no plugin, only T3's tools, a shell and file access. T3's tools can carry a server prefix in your
+tool list (OpenCode shows `t3-code-<id>_t3_thread_read`); use them under that name. When a tool
+this pass needs is missing, or a permission prompt blocks reading the plugin folder or writing
+the library, stop, keep every cursor, and say exactly which tool or permission is missing.
 
 All notes and collection state go through the bundled script, with the library path quoted:
 
@@ -126,7 +136,7 @@ skills (README, docs, `SKILL.md`, runbooks) for the old value. Search for real: 
 value and its synonyms with `rg` across the project and its submodules, then `graphify query`
 from the project root when a `graphify-out/` exists, to reach the files that depend on the fact.
 For a wide search (several submodules or many files), you may start at most one sub-agent per
-pass, at low effort, with the fact, the old value and the folders to read; it reports file and
+pass where your provider has them, at low effort, with the fact, the old value and the folders to read; it reports file and
 line, the memory thread decides and edits. Then:
 - check the source and the current state before editing;
 - correct an active reference that presents the old fact as current, or mark it as historical;

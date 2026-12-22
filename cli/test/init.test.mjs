@@ -29,12 +29,12 @@ const THREADS = [
   { threadId: "old-2", modelSelection: { instanceId: "claude_main", model: "claude-test" } },
 ];
 
-async function setup({ projects = [], launch, threads = THREADS, t3Projects, capabilities } = {}) {
+async function setup({ projects = [], launch, threads = THREADS, t3Projects, capabilities, settings = SETTINGS } = {}) {
   const f = await fixture(projects);
   const folder = join(f.base, "Demo App");
   await mkdir(folder);
   await exec("git", ["init", "-q", folder]);
-  await writeFile(join(f.t3Home, "userdata", "settings.json"), JSON.stringify(SETTINGS));
+  await writeFile(join(f.t3Home, "userdata", "settings.json"), JSON.stringify(settings));
   const calls = [];
   const t3 = async (work) =>
     work(async (tool, input) => {
@@ -300,4 +300,60 @@ test("a folder no T3 project has offers T3's projects as a pick list", async () 
   assert.equal(await main(["init", "--name", "demo", "--no-memory", "--coordinator-model", "m", "--yes"], { ...streams, t3 }), 0, streams.stderr.text);
   assert.match(streams.stdout.text, /Which one is it\?\n  1\) Alpha  \/nowhere\/a  \(default\)\n  2\) Beta  \/nowhere\/b\n/);
   assert.equal(f.calls.find(([tool]) => tool === "t3_thread_launch")[1].projectId, "p-b");
+});
+
+// T3's driver names for OpenCode and Antigravity are not verified; any enabled instance counts.
+const MANY = {
+  providerInstances: {
+    claude_main: { driver: "claudeAgent", config: {} },
+    codex_main: { driver: "codex", config: {} },
+    opencode_main: { driver: "opencode", displayName: "OpenCode", config: {} },
+    agy_main: { driver: "antigravity", config: {} },
+    off_main: { driver: "opencode", enabled: false, config: {} },
+  },
+};
+
+test("the memory thread can run on OpenCode or Antigravity; the coordinator stays on Claude or Codex", async () => {
+  const f = await setup({ settings: MANY, threads: [] });
+  // name, rules, memory, interval, coordinator instance, its model, memory instance, its model
+  const streams = io({ env: f.env, cwd: f.folder, tty: true, answers: "\n\ny\n30\n1\nclaude-x\n3\nopencode/gpt-oss\ny\n" });
+  assert.equal(await main(["init"], { ...streams, t3: f.t3 }), 0, streams.stdout.text + streams.stderr.text);
+  assert.match(streams.stdout.text, /Coordinator instance\n  1\) claude_main  claudeAgent  \(default\)\n  2\) codex_main  codex\nPick/);
+  assert.match(
+    streams.stdout.text,
+    /Memory thread instance\n  1\) claude_main  claudeAgent  \(default\)\n  2\) codex_main  codex\n  3\) opencode_main  OpenCode · opencode · not yet tried live\n  4\) agy_main  antigravity · untested\nPick/,
+  );
+  assert.match(streams.stdout.text, /A memory thread on OpenCode has not been tried live yet: it needs T3's tools/);
+  assert.match(streams.stdout.text, /Check its first answer: it should give a schedule id/);
+  const memory = f.calls.find(([tool, input]) => tool === "t3_thread_launch" && input.title === "Memory")[1];
+  assert.deepEqual(memory.modelSelection, { instanceId: "opencode_main", model: "opencode/gpt-oss" });
+  assert.match(memory.message, /No schedule_task in this thread/);
+  assert.match(memory.message, /server prefix/);
+  assert.equal(JSON.parse(await readFile(join(f.home, "config.json"), "utf8")).projects[0].memoryThreadId, "thread-Memory");
+});
+
+test("--memory-provider takes an Antigravity instance; a disabled one and the coordinator flag are refused", async () => {
+  const f = await setup({ settings: MANY, threads: [] });
+  const ok = io({ env: f.env, cwd: f.folder });
+  const args = ["init", "--name", "demo", "--memory", "--coordinator-model", "c", "--memory-model", "gemini-3"];
+  assert.equal(await main([...args, "--memory-provider", "agy_main", "--yes"], { ...ok, t3: f.t3 }), 0, ok.stderr.text);
+  assert.match(ok.stdout.text, /A memory thread on antigravity has not been tried/);
+  const memory = f.calls.find(([tool, input]) => tool === "t3_thread_launch" && input.title === "Memory")[1];
+  assert.deepEqual(memory.modelSelection, { instanceId: "agy_main", model: "gemini-3" });
+
+  const g = await setup({ settings: MANY, threads: [] });
+  const off = io({ env: g.env, cwd: g.folder });
+  assert.equal(await main([...args, "--memory-provider", "off_main", "--yes"], { ...off, t3: g.t3 }), 2);
+  assert.match(off.stderr.text, /No enabled instance off_main in T3's settings \(memory\)/);
+  const coord = io({ env: g.env, cwd: g.folder });
+  assert.equal(await main(["init", "--name", "demo", "--no-memory", "--coordinator", "opencode_main", "--coordinator-model", "c", "--yes"], { ...coord, t3: g.t3 }), 2);
+  assert.match(coord.stderr.text, /No enabled Claude or Codex instance opencode_main/);
+  assert.deepEqual(g.calls.filter(([tool]) => tool === "t3_thread_launch"), []);
+});
+
+test("a memory thread on Claude or Codex prints no untested note", async () => {
+  const f = await setup({ settings: MANY });
+  const streams = io({ env: f.env, cwd: f.folder });
+  assert.equal(await main(["init", "--name", "demo", "--memory", "--memory-provider", "codex_main", "--yes"], { ...streams, t3: f.t3 }), 0, streams.stderr.text);
+  assert.doesNotMatch(streams.stdout.text, /not been tried|Check its first answer/);
 });

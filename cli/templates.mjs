@@ -64,5 +64,7 @@ export function memoryMessage({ projectName, pluginRoot, everyMs }) {
     `\`schedule: {type: "interval", everyMs: ${everyMs}}\`, \`bindToCurrentThread: true\`, title`,
     `\`${projectName} memory pass\`, prompt \`Read ${pluginRoot}/skills/memory/SKILL.md and run one incremental pass.\``,
     "Report the schedule id and next run time, then stop. Do not run a pass yet.",
+    "T3's tools may carry a server prefix in your tool list (such as `t3-code-…_schedule_task`); use them under that name.",
+    "If you have no `schedule_task` at all, say exactly \"No schedule_task in this thread\" and stop: passes then run only when the user asks here.",
   ].join("\n");
 }

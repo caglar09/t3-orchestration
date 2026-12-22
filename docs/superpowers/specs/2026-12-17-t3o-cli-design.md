@@ -184,8 +184,10 @@ Run in the target repository's folder. Steps, each shown before it happens:
    else let the user pick from the list. Refuse when that `projectId` is already registered.
 3. Ask, in the terminal: project `name` (default: folder name, lowercased, `[a-z0-9-]`), the
    project rules (bullets, empty line ends), memory yes/no and interval (default 10 minutes), the
-   coordinator's provider instance (from `~/.t3/userdata/settings.json` `providerInstances`), and
-   the memory thread's. `repoPath` is this folder; rules capture is on when it is a git work tree.
+   coordinator's provider instance (from `~/.t3/userdata/settings.json` `providerInstances`;
+   Claude or Codex), and the memory thread's (any enabled instance, since the memory pass needs
+   T3's tools, a shell and file access, not the plugin; non-Claude/Codex picks print what they
+   need and that they are untried). `repoPath` is this folder; rules capture is on when it is a git work tree.
    Each question has a flag (`--name`, `--rules-file`, `--memory/--no-memory`,
    `--memory-every`, `--coordinator <instance>`, `--coordinator-model <model>`,
    `--memory-provider <instance>`, `--memory-model <model>`) so `init` can run without questions.
