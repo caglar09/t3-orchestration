@@ -204,7 +204,7 @@ function reportAccess(context, wanted, { mode, reason }) {
   else if (mode) {
     context.out(
       `The memory thread opened as ${accessLabel(mode)}, not ${label}${reason ? ` (${reason})` : ""}: ` +
-        `open it in T3 Code and pick ${label} in the permission picker under the message box.`,
+        `open it in T3 Code and pick ${label} in its permission picker.`,
     );
   } else context.out(`Could not read the memory thread's permission level: check in T3 Code that it is ${label}.`);
 }
