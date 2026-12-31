@@ -24,3 +24,6 @@ export async function listT3Projects(context) {
     throw new Error(`T3 not reachable: ${error instanceof Error ? error.message : String(error)}`);
   }
 }
+
+/** The id and link of a thread in a launch result. */
+export const threadOf = (result) => ({ threadId: result?.threadId ?? result?.thread?.id ?? result?.id ?? null, link: result?.link ?? result?.url ?? null });

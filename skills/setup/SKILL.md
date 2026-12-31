@@ -88,6 +88,8 @@ in the project and continue there.
      OpenCode, Antigravity, …), each with its model: T3 refuses a `modelSelection` without
      `model`. Only Claude and Codex have run the memory thread live; on another provider, say that
      it needs T3's tools, `python3` and file access outside the project folder without prompts.
+   - with memory, the memory thread's permission level: `full-access` (default; its passes run
+     unattended), `auto`, `auto-accept-edits` or `approval-required` (T3 calls it Supervised).
 3. If `~/.t3-orchestration/config.json` already lists this `projectId` or `name`, stop and ask
    whether to replace it, instead of creating a second coordinator.
 
@@ -130,7 +132,10 @@ returned `threadId` and `link`. Suggest the user pins it.
 
 A schedule runs in the thread that creates it, so the memory thread creates its own. It can run
 on any enabled instance (it needs no plugin): pass the user's choice as `modelSelection`, with its `model`. Launch it with `t3_thread_launch`
-in the same project, titled `Memory`, with this first message, filled in:
+in the same project, titled `Memory`, with the chosen level as `runtimeMode` and this first
+message, filled in. T3 refuses a level above this setup thread's own
+(`runtime_mode_escalation_denied`): then launch with no `runtimeMode` and ask the user to pick
+the level in the Memory thread's permission picker.
 
 > You are the memory thread of `<name>`. Create your own schedule with `schedule_task`:
 > `schedule: {type: "interval", everyMs: <interval in ms>}`, `bindToCurrentThread: true`, title
