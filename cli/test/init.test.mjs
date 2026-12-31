@@ -438,7 +438,7 @@ test("without --runtime-mode, a level below full access is never widened to the 
   assert.equal(await main([...MEMORY_ARGS, "--memory-access", "auto"], { ...streams, t3: f.t3, run: f.run }), 0, streams.stderr.text);
   assert.equal(cliMemory(f), null);
   assert.equal(mcpMemory(f).runtimeMode, "approval-required");
-  assert.match(streams.stdout.text, /opened as Supervised[^\n]*pick Auto in the permission picker/);
+  assert.match(streams.stdout.text, /opened as Supervised[^\n]*pick Auto in its permission picker/);
 });
 
 test("a t3 CLI without thread start falls back to Supervised and says how to change it", async () => {
@@ -446,7 +446,7 @@ test("a t3 CLI without thread start falls back to Supervised and says how to cha
   const streams = io({ env: f.env, cwd: f.folder });
   assert.equal(await main(MEMORY_ARGS, { ...streams, t3: f.t3, run: f.run }), 0, streams.stderr.text);
   assert.equal(mcpMemory(f).runtimeMode, "approval-required");
-  assert.match(streams.stdout.text, /opened as Supervised[^\n]*pick Full access in the permission picker/);
+  assert.match(streams.stdout.text, /opened as Supervised[^\n]*pick Full access in its permission picker/);
   assert.equal((await registered(f)).memoryThreadId, "thread-Memory");
 });
 
@@ -478,7 +478,7 @@ test("a thread that did not get the chosen level is reported", async () => {
   const f = await setup({ projectMode: "approval-required" });
   const streams = io({ env: f.env, cwd: f.folder });
   assert.equal(await main(MEMORY_ARGS, { ...streams, t3: f.t3, run: f.run }), 0, streams.stderr.text);
-  assert.match(streams.stdout.text, /opened as Supervised[^\n]*pick Full access in the permission picker/);
+  assert.match(streams.stdout.text, /opened as Supervised[^\n]*pick Full access in its permission picker/);
 });
 
 test("the permission level is a pick list with full access marked", async () => {
