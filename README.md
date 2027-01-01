@@ -164,10 +164,18 @@ hooks and T3's `t3` CLI on the PATH. For OpenCode: OpenCode V2 (tested on 2.4.5)
    are pick lists (arrow keys, Enter): the instances come from T3's settings, the models from T3
    (`orchestrator_capabilities`, else `~/.t3/userdata/model-manifest.json`), with the model T3
    last used on that instance marked. When T3 lists no model for an instance, you type the name
-   shown in T3's model picker. Then it creates the coordinator thread, the reminders, the memory thread and the
+   shown in T3's model picker. With memory on, it also asks for the memory thread's permission
+   level, as T3 names them: **Full access** (the default: passes run unattended, without
+   prompts), Auto, Auto-accept edits or Supervised (`--memory-access full-access`, `auto`,
+   `auto-accept-edits`, `supervised`). The CLI's T3 token can only open Supervised threads, so for
+   the other levels it starts the memory thread with `t3 thread start`; when that cannot give the
+   level you chose, it says so, and you pick it in the thread's permission picker in T3 Code.
+   The coordinator's level is not changed. For a memory thread that already exists, open it in T3
+   Code and pick the level in the same picker. Then it creates the coordinator thread, the
+   reminders, the memory thread and the
    config entry. Without a terminal, pass the answers as flags, for example
    `t3o init --yes --coordinator <instance> --coordinator-model <model> --memory
-   --memory-provider <instance> --memory-model <model>`. Without the command, or if T3 refuses to create the thread, open a new Claude or
+   --memory-provider <instance> --memory-model <model> --memory-access <level>`. Without the command, or if T3 refuses to create the thread, open a new Claude or
    Codex thread in your project and run setup: `/t3-orchestration:setup` in
    Claude, or ask either one *"Read ~/t3-orchestration/skills/setup/SKILL.md and follow it"*. It
    asks for a project name, the project's rules, the coordinator's provider and whether to enable

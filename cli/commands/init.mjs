@@ -13,11 +13,12 @@ import { instances, readSettings } from "../claude-settings.mjs";
 import { ask, confirm } from "../confirm.mjs";
 import { readConfig, writeConfig } from "../context.mjs";
 import { UsageError } from "../errors.mjs";
+import { ACCESS_LEVELS, FULL_ACCESS, accessFromFlag, accessLabel, startMemoryThread } from "../memory-access.mjs";
 import { modelFinder } from "../models.mjs";
 import { isCoordinatorDriver, memorySupport } from "../providers.mjs";
 import { select } from "../select.mjs";
 import { projectForFolder } from "../scope.mjs";
-import { listT3Projects, projectFolder, projectId, projectTitle } from "../t3.mjs";
+import { listT3Projects, projectFolder, projectId, projectTitle, threadOf } from "../t3.mjs";
 import { copyLibrary, memoryMessage, renderReminders } from "../templates.mjs";
 
 const NAME = /^[a-z0-9][a-z0-9-]*$/;
@@ -127,6 +128,7 @@ async function answers(context, flags, folder, find, catalog) {
   const choices = enabled.filter(([, instance]) => isCoordinatorDriver(instance.driver));
   if (choices.length === 0) throw new Error("T3's settings have no enabled Claude or Codex instance to run the coordinator.");
   const interactive = context.isTTY && !flags.yes;
+  const accessFlag = flags["memory-access"] === undefined ? null : accessFromFlag(flags["memory-access"]);
   const question = async (prompt, fallbackValue) => (interactive ? (await ask(context, `${prompt} [${fallbackValue}] `)) || fallbackValue : fallbackValue);
 
   const name = flags.name ?? (await question("Project name", defaultName(folder)));
@@ -161,6 +163,7 @@ async function answers(context, flags, folder, find, catalog) {
   });
   let memoryInstance = null;
   let memoryModel = null;
+  let memoryAccess = null;
   if (memory) {
     // Any enabled instance can run the memory thread: it uses T3's tools and python3, not the plugin.
     memoryInstance = await pickInstance(context, enabled, {
@@ -184,12 +187,27 @@ async function answers(context, flags, folder, find, catalog) {
       find,
       catalog,
     });
+    memoryAccess = accessFlag ?? FULL_ACCESS;
+    if (!accessFlag && interactive) {
+      memoryAccess = ACCESS_LEVELS[await select(context, "Memory thread permission level", ACCESS_LEVELS, 0)].value;
+    }
   }
-  return { name, rules, memory, everyMs: Math.round(minutes * 60_000), coordinator, coordinatorModel, memoryInstance, memoryModel };
+  return { name, rules, memory, everyMs: Math.round(minutes * 60_000), coordinator, coordinatorModel, memoryInstance, memoryModel, memoryAccess };
 }
 
 const selection = ([id], model) => ({ instanceId: id, model });
-const threadOf = (result) => ({ threadId: result?.threadId ?? result?.thread?.id ?? result?.id, link: result?.link ?? result?.url ?? null });
+
+/** Says which permission level the memory thread got, and how to change it when it is not the chosen one. */
+function reportAccess(context, wanted, { mode, reason }) {
+  const label = accessLabel(wanted);
+  if (mode === wanted) context.out(`Memory thread permission: ${label}.`);
+  else if (mode) {
+    context.out(
+      `The memory thread opened as ${accessLabel(mode)}, not ${label}${reason ? ` (${reason})` : ""}: ` +
+        `open it in T3 Code and pick ${label} in its permission picker.`,
+    );
+  } else context.out(`Could not read the memory thread's permission level: check in T3 Code that it is ${label}.`);
+}
 
 export async function run(_name, _args, flags, context) {
   const folder = await realpath(context.cwd);
@@ -236,7 +254,7 @@ export async function run(_name, _args, flags, context) {
 
   context.out(`Project ${answer.name}: T3 project ${projectTitle(t3Project)}, folder ${repoPath}`);
   context.out(
-    `Coordinator on ${answer.coordinator[0]} (${answer.coordinatorModel}); memory ${answer.memory ? `every ${answer.everyMs / 60_000} min on ${answer.memoryInstance[0]} (${answer.memoryModel})` : "off"}; ${answer.rules.length} rule(s).`,
+    `Coordinator on ${answer.coordinator[0]} (${answer.coordinatorModel}); memory ${answer.memory ? `every ${answer.everyMs / 60_000} min on ${answer.memoryInstance[0]} (${answer.memoryModel}), ${accessLabel(answer.memoryAccess)}` : "off"}; ${answer.rules.length} rule(s).`,
   );
   if (!(await confirm(context, "Create the coordinator thread and register the project?", { yes: flags.yes }))) {
     context.out("Nothing changed.");
@@ -279,11 +297,24 @@ export async function run(_name, _args, flags, context) {
   if (answer.memory) {
     const message = memoryMessage({ projectName: answer.name, pluginRoot: context.pluginRoot, everyMs: answer.everyMs });
     try {
-      const memory = threadOf(
-        await context.t3((call) => call("t3_thread_launch", { projectId: id, title: "Memory", message, modelSelection: selection(answer.memoryInstance, answer.memoryModel) })),
-      );
-      memoryThreadId = memory.threadId ?? null;
-      context.out(`Memory thread: ${memory.link ?? memoryThreadId} (it creates its own schedule; check it there)`);
+      const memory = await startMemoryThread(context, {
+        projectId: id,
+        cwd: projectFolder(t3Project) ?? repoPath,
+        message,
+        instanceId: answer.memoryInstance[0],
+        model: answer.memoryModel,
+        access: answer.memoryAccess,
+      });
+      memoryThreadId = memory.threadId;
+      if (memory.error) {
+        context.err(`t3 thread start reported an error (${memory.error}). Check the Memory thread in T3 Code before using it.`);
+      }
+      if (memoryThreadId) {
+        context.out(`Memory thread: ${memory.link ?? memoryThreadId} (it creates its own schedule; check it there)`);
+        reportAccess(context, answer.memoryAccess, memory);
+      } else {
+        context.err(`Set memoryThreadId for ${answer.name} in ${join(context.home, "config.json")} to the Memory thread's id.`);
+      }
       if (!memorySupport(answer.memoryInstance[1].driver).tested) {
         context.out(
           "Check its first answer: it should give a schedule id. If it says schedule_task is missing or it was asked for a permission, " +
@@ -291,7 +322,9 @@ export async function run(_name, _args, flags, context) {
         );
       }
     } catch (error) {
-      context.err(`T3 could not create the memory thread: ${error.message}. Create a thread titled Memory and paste:\n${message}`);
+      context.err(
+        `T3 could not create the memory thread: ${error.message}. Create a thread titled Memory, set it to ${accessLabel(answer.memoryAccess)} and paste:\n${message}`,
+      );
     }
   }
 
